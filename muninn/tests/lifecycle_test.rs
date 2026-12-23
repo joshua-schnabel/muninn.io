@@ -54,10 +54,14 @@ struct Fixture {
 
 /// A configuration that collects locally and writes nowhere over the network.
 ///
-/// Both listeners take a port the caller chooses, so tests running concurrently
-/// do not fight over them.
+/// The Prometheus port is the caller's, because the tests that scrape it have to
+/// know it. The health port is 0: no caller of this function connects to it, and
+/// a port from [`free_port`] is free only until something else takes it. muninn
+/// binds its health listener before it looks at Telegraf, so losing that race
+/// exits 12 in a test that expects 21. Tests that do connect to the health
+/// server use [`fixture_with_health`].
 fn fixture(port: u16, generated: &Path) -> Fixture {
-    fixture_with_health(port, free_port(), generated)
+    fixture_with_health(port, 0, generated)
 }
 
 fn fixture_with_health(port: u16, health_port: u16, generated: &Path) -> Fixture {
