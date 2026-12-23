@@ -74,6 +74,8 @@ Stops, not preferences. Ask first, every time:
 5. **Never accept a snapshot without reading the diff.** `cargo insta accept` on
    an unread diff turns the test suite into a record of whatever the code happens
    to do. Use `cargo snap-review`.
+6. **Never hand-push a `v*` tag.** The release tag is the pipeline's output: it is
+   created after every gate has passed, and `release.yml` starts from it.
 
 Everything else — editing code and docs, opening PRs, running the gates — is fair
 game.
@@ -113,7 +115,7 @@ suites and the fixture builders they use), `deny.toml`, `.cargo/config.toml`.
 
 ```bash
 cargo fmt --all -- --check                                # format
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 cargo test --workspace --locked
 cargo deny check                                          # advisories, licences, bans, sources
 cargo llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 80

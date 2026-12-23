@@ -17,6 +17,10 @@ on:
     branches: ["main", "dev"]
   # Every PR, whatever its target branch — so every change is gated before merge.
   pull_request:
+  # Runs the gates by hand, and is the hook for a catch-up of merges that start
+  # no run of their own. It publishes nothing: `push` and `publish` below admit
+  # push events only.
+  workflow_dispatch:
 
 # Cancel superseded PR runs. Never cancel a push run — it may be mid-publish.
 concurrency:
@@ -116,10 +120,16 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - name: Check release version ordering
+        run: python3 scripts/test-release-version.py
       - name: cargo fmt
         run: cargo fmt --all -- --check
+      # Every warning fails, except a deprecation. A dependency update brings
+      # deprecations without the code changing, and that must not hold back the
+      # update. It stays visible as a warning; the flag order matters, the later
+      # one wins for that lint.
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 
   # ── Source: Tests (stable + beta) ─────────────────────────────────────────
   test:
@@ -190,17 +200,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read the declared floor
+      - name: Read the rust-version floor
         id: msrv
         run: |
-          set -euo pipefail
-          version=$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' Cargo.toml | head -1)
-          if [ -z "$version" ]; then
-            echo "::error::no rust-version in Cargo.toml — this job reads the manifest rather than repeating the number" >&2
+          floor=$(grep -m1 -E '^rust-version[[:space:]]*=' Cargo.toml | cut -d'"' -f2)
+          if ! grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' <<< "$floor"; then
+            echo "::error file=Cargo.toml::could not read rust-version (got '$floor')"
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "MSRV floor: $version"
+          echo "floor: $floor"
+          echo "version=$floor" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
@@ -220,33 +229,89 @@ jobs:
   # ── Source: Supply-chain security (cargo-deny) ────────────────────────────
   # cargo-deny is a superset of cargo-audit: advisories, licenses, banned
   # crates and registry sources in one pass.
+  #
+  # Two gate modes, here and in `scan`, chosen by where the change is headed:
+  #
+  #   compare — into `dev` (a pull request, a push, a dispatch). Fails only on
+  #             an advisory, a fixable CVE or an expired suppression that the
+  #             base does not already have.
+  #   strict  — everywhere else, and above all into `main`. Everything blocks.
+  #
+  # `dev` is where updates flow, so a finding on a crate or base image `dev`
+  # already carries must not hold back every update — including the one that
+  # fixes it. It did: in the autumn of 2026 every open pull request here was red
+  # for weeks over findings none of them had introduced. What is already there
+  # is printed as a warning on every run; the daily scans that report it to a
+  # human (advisories.yml, image-scan.yml) follow in a later step of the
+  # pipeline standard. A release into `main` stays strict:
+  # nothing ships with a known finding nobody has argued for.
   supply-chain:
     name: Source · Supply-Chain Security
     runs-on: ubuntu-latest
     needs: check
-    timeout-minutes: 15
+    # Room for the worst case of cargo-deny-retry.sh, which the comparison
+    # calls twice: 2 × 3 attempts of two minutes, on top of installing
+    # cargo-deny. Past the limit the job ends as cancelled, and the clear
+    # error the script prints never appears.
+    timeout-minutes: 30
+    env:
+      GATE: ${{ (github.base_ref || github.ref_name) == 'dev' && 'compare' || 'strict' }}
     steps:
+      # Depth 2, for the comparison base: HEAD^1 is the base branch's tip in a
+      # pull request's merge commit, and the previous `dev` on a push or a
+      # dispatch — the first parent of a squash or a merge commit alike.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-      # Uncached on purpose, but pinned. The freshness that matters comes from
-      # the *advisory database*, which cargo-deny fetches at run time — not from
-      # the tool binary. Pinning the version therefore costs nothing in coverage
-      # and removes an unpinned `cargo install` that compiles and runs a third
-      # party's build scripts on every CI run. Exactly the reasoning
-      # security.yml applies to its Semgrep image: pinned by digest, still
-      # scanning with current rules.
-      #
-      # Dependabot's `cargo` ecosystem does not see this line — it reads
-      # Cargo.toml, and cargo-deny is not a dependency. Bump it by hand.
+      # Unpinned on purpose: on its latest release cargo-deny keeps picking up
+      # new advisory classes. Every other tool here is pinned.
       - name: Install cargo-deny
-        run: cargo install cargo-deny --version 0.20.2 --locked
-      - name: cargo deny check
-        run: cargo deny check
+        run: cargo install cargo-deny --locked
+      # cargo-deny accepts only `id` and `reason` on an ignore entry (checked
+      # 2026-10-29), so an expiry it enforces itself does not exist. Without this step the date in
+      # a suppression's reason is decoration, and a suppression nobody revisits
+      # is how a finding quietly becomes permanent — the one thing deny.toml's
+      # rules and .trivyignore.yaml's both set out to prevent. Compared as
+      # integers rather than as dates, because `date -d` is not portable and
+      # ISO-8601 without its dashes sorts identically either way.
+      #
+      # A warning in compare mode: an expiry is a date, not a change, so it
+      # would fail every pull request into `dev` on the same morning. The
+      # release into `main` still stops on it.
+      - name: Check suppression expiries
+        run: |
+          today=$(date -u +%Y%m%d)
+          level=error
+          [ "$GATE" = compare ] && level=warning
+          failed=0
+          while read -r expiry; do
+            if [ "${expiry//-/}" -lt "$today" ]; then
+              echo "::$level file=deny.toml::suppression expired on $expiry — recheck the advisory, then delete the entry or argue for a new date"
+              failed=1
+            else
+              echo "suppression valid until $expiry"
+            fi
+          done < <(grep -oE 'expires [0-9]{4}-[0-9]{2}-[0-9]{2}' deny.toml | cut -d' ' -f2)
+          [ "$GATE" = compare ] || exit "$failed"
+      # Bans, licences and sources block in either mode: a change can always fix
+      # what it adds there, and nothing published later turns them red.
+      - name: cargo deny check bans licenses sources
+        run: cargo deny check bans licenses sources
+      # Through the retry wrapper: the advisory-database fetch at the start of
+      # every advisories check has hung twice; see the script's header.
+      - name: cargo deny check advisories
+        if: env.GATE == 'strict'
+        run: bash scripts/cargo-deny-retry.sh check advisories
+      - name: cargo deny check advisories, against the base
+        if: env.GATE == 'compare'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          bash scripts/deny-new-advisories.sh "$RUNNER_TEMP/base/Cargo.toml"
 
   # ── Source: Code coverage ≥ 80 % ──────────────────────────────────────────
   # Depends on `check`, not on `test`, so it runs *alongside* the two toolchain
@@ -271,16 +336,28 @@ jobs:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       # Cache the cargo-llvm-cov binary (pinned) so it is compiled from source
-      # once, not every run.
+      # once, not every run. (cargo-deny is intentionally left uncached/latest —
+      # a security tool should keep picking up new advisory classes.) The
+      # version comes from .github/tool-pins.env, where tool-pins.yml moves it;
+      # it is the cache key too, so a bump cannot restore the old binary.
+      - name: Read the cargo-llvm-cov pin
+        id: pin
+        # Assigned first: a failed substitution inside `echo` would not
+        # stop the step, and the job would fail later, somewhere else.
+        run: |
+          pin=$(bash scripts/tool-pins.sh get CARGO_LLVM_COV)
+          echo "llvm-cov=$pin" >> "$GITHUB_OUTPUT"
       - name: Cache cargo-llvm-cov
         id: cache-llvm-cov
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ runner.os }}-0.8.7
+          key: cargo-llvm-cov-${{ runner.os }}-${{ steps.pin.outputs.llvm-cov }}
       - name: Install cargo-llvm-cov
         if: steps.cache-llvm-cov.outputs.cache-hit != 'true'
-        run: cargo install cargo-llvm-cov --version 0.8.7 --locked
+        env:
+          VERSION: ${{ steps.pin.outputs.llvm-cov }}
+        run: cargo install cargo-llvm-cov --version "$VERSION" --locked
 
       # From the checksum-pinned tarball the Dockerfile already names, not from
       # the `telegraf:x.y.z` image tag. A tag is mutable: whoever can move it
@@ -327,7 +404,7 @@ jobs:
             /^LH:/ { hit   += $2 }
             END {
               if (found == 0) { print "No coverage data."; exit }
-              printf "## Coverage\n\n**%.2f %%** of %d workspace lines (gate: at least 80 %%)\n",
+              printf "## Coverage\n\n**%.2f %%** of %d workspace lines (gate: `--fail-under-lines` in `ci.yml`)\n",
                      hit * 100 / found, found
             }
           ' lcov.info >> "$GITHUB_STEP_SUMMARY"
@@ -434,25 +511,10 @@ jobs:
             exit 1
           fi
 
-          LAST=$(git tag -l 'v*' --sort=-v:refname | head -1 | sed 's/^v//')
-          if [ -z "$LAST" ]; then
-            echo "No existing v* tag — treating $NEW as the first release."
-            exit 0
-          fi
-          echo "Last released version: $LAST"
-
-          if [ "$NEW" = "$LAST" ]; then
-            echo "::error::Version $NEW equals the last release — bump it before releasing"
-            exit 1
-          fi
-          # sort -V is not full SemVer pre-release precedence, but is correct for
-          # x.y.z and adequate for the 0.x / -rc versions used here.
-          HIGHEST=$(printf '%s\n%s\n' "$LAST" "$NEW" | sort -V | tail -1)
-          if [ "$HIGHEST" != "$NEW" ]; then
-            echo "::error::Version $NEW is not greater than the last release $LAST"
-            exit 1
-          fi
-          echo "OK: $NEW is a valid successor to $LAST"
+          # Listed first, as its own command: inside a pipe a failed `git tag`
+          # would read as "no tag yet" and skip the successor check.
+          TAGS=$(git tag -l 'v*')
+          python3 scripts/release-version.py --check "$NEW" <<< "$TAGS"
 
   # ── Build ONCE per arch → image.tar artifact ──────────────────────────────
   # One build per architecture on its own native runner (amd64 on ubuntu-latest,
@@ -578,8 +640,31 @@ jobs:
       - name: Verify the tarball is the one that was built
         run: cd "${RUNNER_TEMP}" && sha256sum -c image.tar.sha256
 
+      # This pass downloads the vulnerability DB that the two below reuse, and
+      # with exit-code 0 a DB download is the only thing that can fail it.
+      # Trivy already lists two DB repositories, mirror.gcr.io then ghcr.io,
+      # but it moves on to the second only for errors it classes as
+      # temporary — and a 429 on the layer fetch is not one of them. On
+      # 2026-12-16 that stopped huginn.io's image gate (#163) with "unexpected status
+      # code 429 Too Many Requests" from mirror.gcr.io, ghcr.io never tried.
+      # So: one more attempt, ghcr.io first, and only when the first failed.
       - name: Trivy - full scan (SARIF)
+        id: full
+        continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/image.tar
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH,MEDIUM
+          ignore-unfixed: false
+          exit-code: "0"
+
+      - name: Trivy - full scan (SARIF), retried from ghcr.io
+        if: steps.full.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2
         with:
           input: ${{ runner.temp }}/image.tar
           format: sarif
@@ -607,15 +692,49 @@ jobs:
       # suppressed finding still reaches the Security tab. Every entry in it
       # carries an expiry date and a reason the code is unreachable in muninn's
       # generated configuration — see the file.
+      #
+      # The gate mode is supply-chain's (see there): into `dev`, only what this
+      # image adds over the one it replaces blocks. A fixable CVE in the Debian
+      # base or in the pinned Telegraf binary is in both images, so it no longer
+      # stops every crate bump; it is printed as a warning here, and blocks the
+      # release into `main`. Trivy drops
+      # an expired suppression by itself, on both sides of the comparison, so
+      # an expiry blocks the release into `main` and warns on `dev`.
       - name: Trivy - blocking scan (fixable CRITICAL/HIGH only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/image.tar
-          format: table
+          format: json
+          output: trivy-blocking.json
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
-          exit-code: "1"
+          exit-code: "0"
+
+      # The image this one replaces on `dev` is `:dev`. Read from ghcr.io,
+      # which serves it anonymously and is not Docker Hub's pull limit. If
+      # this fails, the gate below compares with nothing — the strict gate.
+      - name: Trivy - blocking scan of the published :dev, for comparison
+        id: base-scan
+        if: (github.base_ref || github.ref_name) == 'dev'
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: ${{ matrix.platform }}
+        with:
+          scan-type: image
+          image-ref: ghcr.io/${{ github.repository_owner }}/muninn.io:dev
+          format: json
+          output: trivy-base.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "0"
+
+      - name: Trivy gate
+        env:
+          BASE: ${{ steps.base-scan.outcome == 'success' && 'trivy-base.json' || '' }}
+        run: bash scripts/trivy-new-findings.sh trivy-blocking.json "$BASE"
 
       # ── SBOM, from the same tarball ──────────────────────────────────────
       # Generated from the artefact rather than from a rebuild or a registry

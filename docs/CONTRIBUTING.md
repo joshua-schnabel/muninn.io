@@ -51,7 +51,7 @@ Run these before opening a PR:
 
 ```bash
 cargo fmt --all -- --check
-cargo lint          # clippy --workspace --all-targets --all-features -- -D warnings
+cargo lint          # clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 cargo t-all         # test --workspace
 cargo audit-all     # deny check
 cargo cov-ci        # coverage, ≥80% workspace lines

@@ -37,7 +37,8 @@ than raising the baseline for everyone.
   A mismatch fails the build. [ADR-0011](adr/0011-telegraf-pinning.md)
 - Only the Telegraf **binary** is taken, not the upstream image's entrypoint
   scripts, default configuration or user setup — muninn manages all of that.
-- **SBOM generated** per release; **Trivy** blocks on fixable CRITICAL/HIGH.
+- **SBOM generated** per release; **Trivy** blocks a release on
+  fixable CRITICAL/HIGH, and a change into `dev` on those it introduces.
 
 ### The base image is debian-slim, and what that costs
 
@@ -270,12 +271,14 @@ it is true.
 ## Supply chain
 
 - `Cargo.lock` committed; dependencies resolved reproducibly.
-- **cargo-deny** gates advisories, licences, banned crates and registry sources.
+- **cargo-deny** gates advisories, licences, banned crates and registry sources;
+  advisories follow the same gate modes as Trivy below.
 - **OpenSSL is banned outright** and removed from the licence allow-list. muninn
   adds no TLS stack of its own, so an OpenSSL dependency appearing would be an
   accident worth failing the build over.
 - **Semgrep** (`p/rust`, `p/secrets`) on every push and PR; ERROR blocks.
-- **Trivy** on the built image; fixable CRITICAL/HIGH block.
+- **Trivy** on the built image; fixable CRITICAL/HIGH block, into `dev` only
+  those the change introduces ([gate modes](ci-cd.md#the-two-gate-modes)).
 - Telegraf pinned by checksum, verified at build time, and checked again at
   startup against the runtime binary's reported version.
 - GitHub Actions pinned by commit SHA; least-privilege `permissions:` per job.
