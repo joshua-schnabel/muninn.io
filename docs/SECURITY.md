@@ -78,13 +78,16 @@ just as the Rust is. What is deliberate there:
   `if: github.event_name == 'push'`, so a PR build — including one from a fork —
   never has the DockerHub token in its environment.
 
-One accepted trade, stated plainly: **Dependabot patch and minor bumps
-auto-merge into `dev`** once the full pipeline is green
+One accepted trade, stated plainly: **Dependabot patch and minor bumps of
+crates, base images and GitHub's own actions auto-merge into `dev`** once the
+full pipeline is green
 (`.github/workflows/dependabot-auto-merge.yml`). A compromised upstream release
 that passes every gate would land without a human reading it. It is bounded by a
 three-day cooldown before Dependabot opens the PR, by `cargo deny`'s advisory
 gate, and by the fact that `dev` is not `main` — but it is a real trade and it
-is a deliberate one. Major bumps always wait for a human.
+is a deliberate one. Major bumps always wait for a human, and so does every
+third-party action: it runs inside the jobs that hold the registry and release
+credentials, where a crate or a base image never does.
 
 ## Out of scope
 

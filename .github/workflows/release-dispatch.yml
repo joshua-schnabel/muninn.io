@@ -240,7 +240,7 @@ jobs:
 
           if [ "$(gh pr list --head "$BR" --base main --json number --jq length)" = "0" ]; then
             # The branch is pushed either way, so the work is never lost — see the
-            # note in auto-pr.yml about the repository setting this needs.
+            # note in docs/ci-cd.md about the repository setting this needs without RELEASE_PAT.
             gh pr create --base main --head "$BR" \
               --title "release: v${N}" \
               --body "Automated **${BUMP}** release, cut from \`dev\`. Merges to \`main\` once the checks pass; the pipeline then publishes the multi-arch image to Docker Hub and ghcr, tags \`v${N}\`, and \`release.yml\` creates the GitHub Release and reopens the changelog on \`dev\`." || \

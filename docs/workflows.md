@@ -11,13 +11,15 @@ The pipeline's rationale and the repository settings it needs are
 |---|---|---|
 | `ci.yml` | every PR · push to `dev`/`main` | Quality gates, build-once image, publish to Docker Hub + ghcr, create the release tag |
 | `security.yml` | every PR · every push | ShellCheck, actionlint, Semgrep SAST |
-| `auto-pr.yml` | push to any non-protected branch | Open a draft PR into `dev`; delete mis-named branches |
-| `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps |
+| `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
+| `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps, third-party actions excepted |
+| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
 | `release-dispatch.yml` | manual, owner-only | One-click release: pick patch/minor/major |
 
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
-per ecosystem (cargo, github-actions, docker), all targeting `dev`. That is
+each for cargo and docker, two for github-actions (GitHub's own actions, and
+everyone else's), all targeting `dev`. That is
 Dependabot config, not a workflow.
 
 ## `ci.yml` — quality gates and publish
@@ -164,26 +166,28 @@ feature branches before a PR exists.
 - Trivy is **not** here. It lives in `ci.yml`'s `scan` job so it scans the exact
   image that ships.
 
-## `auto-pr.yml` — draft PR opener and branch janitor
+## `auto-pr.yml` — the branch janitor
 
-**Runs on** a push to any branch except `main`, `dev`, `dependabot/**` and
-`release/**`.
+**Runs on** a push to any branch except `main`, `dev`, `dependabot/**`,
+`release/**` and `maintenance/**`.
 
-- A branch matching `feature|fix|chore|docs|test/…` gets a **draft PR into
-  `dev`**, if one does not already exist.
-- A branch that does not match is **deleted**. The local branch is untouched, so
-  nothing is lost — but the push is undone.
+A branch that does not match `feature|fix|chore|docs|test/…` is **deleted**, and
+that is the whole workflow. The local branch is untouched, so nothing is lost —
+but the push is undone.
 
-Dependabot's branches and `release.yml`'s `release/*` housekeeping branch are
-ignored, or the naming rule would delete them on sight.
+The ignored prefixes belong to something that manages its own branches, and the
+naming rule would delete them on sight. `maintenance/**` is reserved for the
+lockfile and tool-pin updates that are still to come.
 
 **Gotchas**
 
-- It uses the built-in `GITHUB_TOKEN`, so the PRs it opens **do not trigger
-  `ci.yml`**. Close and reopen as yourself, or push a further commit.
-- Opening a PR needs "Allow GitHub Actions to create and approve pull requests".
-  Without it the step warns rather than failing — the branch is pushed either
-  way.
+- The deletion is immediate and asks for no confirmation.
+- It opens no pull request. It used to, and a pull request authored by
+  `github-actions` parks its checks until somebody approves the run. Open yours
+  with `gh pr create --base dev`.
+- `contents: write` is all it holds, and it checks nothing out. The branch name
+  is chosen by whoever pushes, so it arrives through `env:` and never as an
+  inline `${{ }}`.
 
 ## `dependabot-auto-merge.yml` — Dependabot policy
 
@@ -211,8 +215,11 @@ a `dev` that has moved on that can be a **downgrade** — #51 proposed
 against the new base fixes that, and if the advisory is already fixed on `dev`
 Dependabot closes the PR itself.
 
-A security update is recognised by `ghsa-id` being non-empty in the
-`fetch-metadata` output; version updates never set it.
+A security update is recognised by its **base branch**: every ecosystem in
+`dependabot.yml` sets `target-branch: dev`, so a Dependabot PR against `main` is
+one by construction. It used to be recognised by `ghsa-id` in the
+`fetch-metadata` output, which stays empty without a token that may read
+Dependabot alerts — so the step always skipped.
 
 ### 2. Auto-merge, once the PR is on the right branch
 
@@ -221,6 +228,16 @@ A security update is recognised by `ghsa-id` being non-empty in the
 - **Major** bumps are left for review. Because Dependabot groups per ecosystem, a
   group containing a major waits as a whole — you review exactly when a breaking
   bump is present.
+- **Third-party GitHub Actions** are never queued, whatever their semver step.
+  An action runs inside the jobs that hold credentials, and pinning by SHA does
+  not help against a malicious new release whose SHA Dependabot proposes itself.
+  `actions/*` and `github/*` are queued like crates.
+- A **base image** is classified from the Dockerfile's diff, because
+  `fetch-metadata` misreads a `FROM` with tag and digest. Only the digest
+  changed: patch. Same image, first number and suffix: minor. Anything else
+  waits for review.
+- The merge is requested for the exact commit that was classified
+  (`--match-head-commit`), so a later push cannot ride along.
 - A **just-retargeted** PR is deliberately *not* queued in the same run. The
   guard is `base.ref == 'dev'`, which the event payload still reports as `main`
   at that point; the run that follows the recreate picks it up normally. Seeing
@@ -230,11 +247,28 @@ A security update is recognised by `ghsa-id` being non-empty in the
 
 - `--auto` only *queues* the merge, and does nothing at all unless "Allow
   auto-merge" is enabled on the repository.
+- The merge counts as `GITHUB_TOKEN`'s, so the push to `dev` starts no
+  workflow. `dev-catchup.yml` starts the missing runs.
 - The retarget cannot loop: the `base.ref == 'main'` condition makes it a no-op
   once the PR has been moved.
 - This is a workaround for a platform behaviour, not a fix. Making the
   integration branch the default branch would remove the need for it entirely —
   that trade is in [`ci-cd.md`](ci-cd.md).
+
+## `dev-catchup.yml` — runs for commits that started none
+
+**Runs** hourly, or by hand. If `dev`'s head commit is older than 15 minutes and
+has no push or dispatch run of `ci.yml` or `security.yml`, it starts the missing
+one. A failed run counts as a run; it is not restarted.
+
+**Gotchas**
+
+- Schedules run the default branch's copy, so it does nothing until a release
+  has carried it to `main`.
+- A dispatched `ci.yml` run gates and publishes nothing, so `:dev` still waits
+  for the next push. That changes with the release stage.
+- Its token may start workflows, so it must stay free of checkouts, repository
+  scripts and third-party actions.
 
 ## `release.yml` — Release, SBOM, and next-cycle prep
 

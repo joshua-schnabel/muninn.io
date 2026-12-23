@@ -5,6 +5,7 @@ name: Dependabot
 #
 #   1. retarget  — move a security update off `main` and onto `dev`
 #   2. auto-merge — queue patch/minor bumps once the required checks are green
+#                   (crates, base images, and GitHub's own actions)
 #
 # Auto-merge only ever touches patch/minor — and the grouped patch/minor PR.
 # Major bumps stay open for review: CI green does not prove a major has no
@@ -55,20 +56,29 @@ jobs:
       # because a revert of a dependency bump looks like any other diff.
       # huginn.io#51 was exactly that.
       #
-      # `ghsa-id` is populated only for security updates, which is what
-      # distinguishes them here. The `base.ref` check makes this a no-op once a
-      # PR has already been moved, so the recreate below cannot loop.
+      # Recognised by its base branch alone. Every ecosystem in dependabot.yml
+      # sets `target-branch: dev`, so a Dependabot PR against `main` is a
+      # security update by construction — there is no other way for one to get
+      # there.
+      #
+      # This step used to key off `steps.meta.outputs.ghsa-id`, and it never
+      # fired. fetch-metadata fills `ghsa-id` only with `alert-lookup: true`
+      # *and* a token that can read Dependabot alerts, which `GITHUB_TOKEN`
+      # cannot; this workflow had neither, so the output was always empty and
+      # the step always skipped. Observed on huginn.io#111: a hickory-resolver
+      # security update sat on `main` for weeks, its run logging an empty
+      # `outputs.ghsa-id`. The base branch needs no lookup and no credential.
+      #
+      # The `base.ref` check also makes this a no-op once a PR has been moved,
+      # so the recreate below cannot loop.
       - name: Move a security update onto dev
         id: retarget
-        if: >-
-          steps.meta.outputs.ghsa-id != '' &&
-          github.event.pull_request.base.ref == 'main'
+        if: github.event.pull_request.base.ref == 'main'
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
-          GHSA: ${{ steps.meta.outputs.ghsa-id }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "::notice::${GHSA} opened against main; retargeting to dev"
+          echo "::notice::security update opened against main; retargeting to dev"
           gh pr edit "$PR_URL" --base dev
 
           # Retargeting alone is not enough, and this is the part to understand
@@ -105,12 +115,141 @@ jobs:
       # ── 2. Auto-merge, once the PR is on the right branch ─────────────────
       # `base.ref == 'dev'` is what keeps a just-retargeted PR out: at this
       # point the event payload still says `main`.
-      - name: Enable auto-merge (patch/minor only)
+      #
+      # Third-party GitHub Actions updates are never auto-merged. An action is code that
+      # runs inside the jobs that hold credentials — `push` and `publish` with
+      # DOCKERHUB_TOKEN; `publish`, `prepare-dev` and `release-dispatch` with
+      # RELEASE_PAT and the signing key — while a crate or a base image only ever runs in jobs that hold
+      # none. SHA
+      # pinning does not help against a malicious new release, because
+      # Dependabot proposes its SHA itself, and the cooldown only buys time.
+      # Auto-merged, such a release would reach `dev` with no human having read
+      # it and run with the registry token on the next push. What that code then
+      # does is not hypothetical: in March 2025 a compromised
+      # tj-actions/changed-files dumped the secrets of every job that ran it
+      # into the log.
+      #
+      # Recognised by the branch, `dependabot/github_actions/…`: that is the
+      # spelling Dependabot uses for it, and it does not depend on
+      # how fetch-metadata spells the ecosystem.
+      #
+      # GitHub's own actions, `actions/*` and `github/*`, are the exception,
+      # decided by the maintainer on 2026-12-17: their publisher is the
+      # platform that already holds every secret this pipeline has, so reading
+      # their diff buys little, and a person reviewing every one was what kept
+      # updates from flowing. dependabot.yml groups them apart from the rest.
+      # Recognised from fetch-metadata's dependency names, every one of which
+      # has to be GitHub's — not from the group's branch name, which says
+      # nothing about a security update opened for a single action.
+      #
+      # The merge GitHub performs later counts as GITHUB_TOKEN's, because this
+      # token enabled it, so the push to `dev` starts no workflow. A Dependabot
+      # run has no other token: GitHub gives it no Actions or environment
+      # secrets. dev-catchup.yml dispatches the runs the merge did not start.
+      #
+      # A Docker bump is classified here rather than by fetch-metadata, which
+      # gets it wrong when `FROM` carries a tag and a digest: `null` or
+      # `semver-major` for `rust` moving one minor. huginn.io#132 was green and
+      # sat unmerged for 26 days for that reason. Read from the
+      # Dockerfile's own diff instead, as data — nothing in it is executed:
+      #
+      #   same image, digest only               → patch (a rebuilt base image)
+      #   same image, same first number and
+      #     same suffix (`1.99-slim` → `1.100-slim`) → minor
+      #   anything else — another image, `cc-debian12` → `cc-debian13`,
+      #     `-slim` → `-bookworm`, a file besides the Dockerfile, a changed
+      #     line other than FROM, a line that does not parse → major, review
+      - name: Classify a Docker bump from the Dockerfile diff
+        id: docker
         if: >-
           github.event.pull_request.base.ref == 'dev' &&
-          (steps.meta.outputs.update-type == 'version-update:semver-patch' ||
-           steps.meta.outputs.update-type == 'version-update:semver-minor')
-        run: gh pr merge --auto --squash "$PR_URL"
+          startsWith(github.event.pull_request.head.ref, 'dependabot/docker/')
         env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          META_TYPE: ${{ steps.meta.outputs.update-type }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          diff=$(gh pr diff "$PR_URL")
+          files=$(gh pr diff "$PR_URL" --name-only)
+          # name and tag of a FROM line's image, the digest dropped. A tag sits
+          # after the last ':' only if that comes after the last '/' — a
+          # registry port is not a tag. No tag prints as '-'.
+          ref() {
+            local r=${1%%@*}
+            if [[ ${r##*/} == *:* ]]; then echo "${r%:*} ${r##*:}"; else echo "$r -"; fi
+          }
+          # 0 patch, 1 minor, 2 major, from the old and the new tag.
+          rank() {
+            local o=$1 n=$2 re='^([0-9]+)(\.[0-9]+)*(.*)$'
+            [ "$o" = "$n" ] && { echo 0; return; }
+            [[ $o =~ $re ]] || { echo 2; return; }
+            local o1=${BASH_REMATCH[1]} os=${BASH_REMATCH[3]}
+            [[ $n =~ $re ]] || { echo 2; return; }
+            if [ "$o1" = "${BASH_REMATCH[1]}" ] && [ "$os" = "${BASH_REMATCH[3]}" ]; then echo 1; else echo 2; fi
+          }
+          # Only compare complete pinned instructions. A flag can hide the
+          # image in field three, and changing a stage name changes the build.
+          from='^[-+]FROM +([a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?)@sha256:([0-9a-f]{64})( +AS +[A-Za-z0-9_.-]+)?$'
+          type=major
+          mapfile -t old < <(grep -E '^-FROM ' <<< "$diff")
+          mapfile -t new < <(grep -E '^\+FROM ' <<< "$diff")
+          # Any changed line besides FROM makes it a review: commits someone
+          # added to the branch are not Dependabot's bump.
+          others=$(grep -E '^[-+]' <<< "$diff" | grep -vE '^(\+\+\+ b/|--- a/)' | grep -cvE '^[-+]FROM ' || true)
+          if [ "$files" = Dockerfile ] && [ "$others" = 0 ] && [ "${#old[@]}" -gt 0 ] && [ "${#old[@]}" -eq "${#new[@]}" ]; then
+            worst=0
+            for i in "${!old[@]}"; do
+              if ! [[ ${old[$i]} =~ $from ]]; then worst=2; break; fi
+              before=${BASH_REMATCH[1]}
+              digest=${BASH_REMATCH[3]}
+              stage=${BASH_REMATCH[4]}
+              if ! [[ ${new[$i]} =~ $from ]]; then worst=2; break; fi
+              after=${BASH_REMATCH[1]}
+              if [[ $stage != "${BASH_REMATCH[4]}" ||
+                    ( $before == "$after" && $digest == "${BASH_REMATCH[3]}" ) ]]; then
+                worst=2
+                break
+              fi
+              read -r on ot <<< "$(ref "$before")"
+              read -r nn nt <<< "$(ref "$after")"
+              if [ "$on" != "$nn" ]; then r=2; else r=$(rank "$ot" "$nt"); fi
+              # Not at the start of a line: a FROM token must not read as a
+              # workflow command.
+              echo "rank $r: $before -> $after"
+              [ "$r" -gt "$worst" ] && worst=$r
+            done
+            type=$(echo "patch minor major" | cut -d' ' -f$((worst + 1)))
+          fi
+          echo "fetch-metadata said '$META_TYPE'; the Dockerfile says semver-$type"
+          echo "update-type=version-update:semver-$type" >> "$GITHUB_OUTPUT"
+
+      - name: Are all the actions GitHub's own?
+        id: actions
+        if: startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')
+        env:
+          NAMES: ${{ steps.meta.outputs.dependency-names }}
+        run: |
+          owned=true
+          IFS=',' read -ra names <<< "$NAMES"
+          [ "${#names[@]}" -gt 0 ] || owned=false
+          for name in "${names[@]}"; do
+            name=${name# }
+            case $name in
+              actions/*|github/*) echo "GitHub's own: $name" ;;
+              *) echo "Third-party, left for review: $name"; owned=false ;;
+            esac
+          done
+          echo "github-owned=$owned" >> "$GITHUB_OUTPUT"
+
+      - name: Enable auto-merge (patch/minor; of the actions, GitHub's own only)
+        if: >-
+          github.event.pull_request.base.ref == 'dev' &&
+          (!startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/') ||
+           steps.actions.outputs.github-owned == 'true') &&
+          contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'),
+                   steps.docker.outputs.update-type || steps.meta.outputs.update-type)
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -410,13 +410,13 @@ method *not* enabled — which is why `main` does not share `dev`'s history for
 those two releases. With merge commits disabled the release PR is still opened,
 but auto-merge warns and you merge it by hand.
 
-**Enable "Allow GitHub Actions to create and approve pull requests"** (Settings
-→ Actions → General → Workflow permissions). Without it the API refuses with
-*"GitHub Actions is not permitted to create or approve pull requests"*, and two
-things stop working: `auto-pr.yml` cannot open its draft PR, and the
-post-release housekeeping PR cannot be opened. Both now warn instead of failing
-— the branch is pushed either way, so nothing is lost and you open the PR by
-hand. The setting is off by default on new repositories.
+**Turn "Allow GitHub Actions to create and approve pull requests" off**
+(Settings → Actions → General → Workflow permissions). A workflow that may open
+a pull request may also *approve* one, the day a ruleset asks for a review.
+Nothing needs it while `RELEASE_PAT` is set: the release and housekeeping PRs are
+opened with that user token. Without `RELEASE_PAT` the two jobs fall back to
+`GITHUB_TOKEN`, the API refuses, and they warn and leave the pushed branch for
+you to open the PR from.
 
 **Repository variables**
 
@@ -474,12 +474,16 @@ registry; `scan` needs `security-events: write` for SARIF upload.
 ## Dependencies
 
 **Dependabot** for Cargo crates, GitHub Actions and the Dockerfile's base
-images, weekly, one grouped PR per ecosystem. Actions are pinned by commit SHA,
-and Dependabot updates the SHA while keeping the version comment.
+images, in grouped PRs: crates and base images weekly, actions monthly. Actions
+are pinned by commit SHA, and Dependabot updates the SHA while keeping the
+version comment.
 
 `dependabot-auto-merge.yml` queues patch and minor bumps for auto-merge once the
 required checks pass. A major stays open for review — a green suite does not
-prove a major has no breaking runtime behaviour the tests miss. A 3-day cooldown
+prove a major has no breaking runtime behaviour the tests miss. So does every
+third-party action, whatever its semver step, because an action runs inside the
+jobs that hold credentials; only GitHub's own actions are queued. The rules are
+in [`workflows.md`](workflows.md). A 3-day cooldown
 applies to version updates and not to security updates, so a CVE fix is never
 delayed by it.
 

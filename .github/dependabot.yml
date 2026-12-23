@@ -3,12 +3,15 @@ version: 2
 # Continuous dependency updates, consolidated. Each ecosystem gets ONE grouped
 # PR that Dependabot keeps maintained (rebased, deps added/removed as they
 # change) instead of a PR per dependency. Dependabot cannot group across
-# ecosystems, so this is one PR for Rust crates + one for GitHub Actions.
+# ecosystems, so this is one PR for Rust crates, one for base images and two for
+# GitHub Actions (GitHub's own, third-party).
 #
 # The group includes major bumps too, so the PR really is "everything in one".
 # Interaction with dependabot-auto-merge.yml: that workflow only auto-merges
 # patch/minor, so a group PR that happens to include a major waits for manual
-# review — you review exactly when a breaking bump is present.
+# review — you review exactly when a breaking bump is present. Of the
+# github-actions groups only GitHub's own actions are auto-merged; third-party
+# actions run inside the jobs that hold credentials and wait for review.
 #
 # Security updates (advisory-driven) are intentionally NOT grouped — Dependabot
 # still opens those as their own PRs so an urgent CVE fix isn't held back.
@@ -55,9 +58,10 @@ version: 2
 #     is a version string plus two SHA-256 values in the Dockerfile (ADR-0011).
 #     Bumping it means re-verifying both checksums and re-running the reference
 #     check, which is a change that belongs in a diff someone reads.
-#   - The Semgrep image in security.yml. Dependabot does not update `container:`
-#     references (dependabot-core#5819). Acceptable: the rules are fetched at
-#     scan time, so a pinned image still scans with current rules.
+#   - The Semgrep and actionlint images and the cargo-llvm-cov version.
+#     Dependabot reads neither a `docker run` reference (dependabot-core#5819)
+#     nor a `cargo install --version`. They are pinned in .github/tool-pins.env
+#     and moved by hand for now.
 #   - The InfluxDB and Prometheus images in docker-compose.integration.yml.
 #     They are test scaffolding, not shipped, and a silent bump there would
 #     change what the stack test means without anyone deciding to.
@@ -82,17 +86,27 @@ updates:
         patterns: ["*"]
 
   # ── GitHub Actions pinned in .github/workflows ────────────────────────────
+  # Two groups. GitHub's own actions (`actions/*`, `github/*`) are auto-merged
+  # like crates — their publisher is the platform the pipeline already trusts
+  # with every secret. Third-party actions stay a review: some run in jobs that
+  # hold credentials, and a compromised release would run there unread. A
+  # dependency matches the first group whose pattern fits, so the order matters.
+  #
+  # Monthly, so the review comes once a month rather than every week. An
+  # action's security update is not held to the schedule.
   - package-ecosystem: github-actions
     directory: "/"
     target-branch: dev
     schedule:
-      interval: weekly
+      interval: monthly
     commit-message:
       prefix: chore
     cooldown:
       default-days: 3
     groups:
-      github-actions:
+      github-owned:
+        patterns: ["actions/*", "github/*"]
+      third-party:
         patterns: ["*"]
 
   # ── The Dockerfile's base images ──────────────────────────────────────────

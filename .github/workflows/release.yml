@@ -612,7 +612,7 @@ jobs:
 
           if [ "$(gh pr list --head "$BR" --base dev --json number --jq length)" = "0" ]; then
             # The branch is pushed either way, so the work is never lost — see
-            # the note in auto-pr.yml about the repository setting this needs.
+            # the note in docs/ci-cd.md about the repository setting this needs without RELEASE_PAT.
             gh pr create --base dev --head "$BR" \
               --title "chore: prepare next cycle after v${V}" \
               --body "Automated post-release housekeeping: fresh \`## [Unreleased]\`, updated compare links, and \`Cargo.toml\` bumped to ${V}. Merges automatically once checks pass." || \

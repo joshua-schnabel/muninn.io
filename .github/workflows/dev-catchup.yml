@@ -1,0 +1,86 @@
+name: Dev catch-up
+
+# Starts CI and Security on `dev` for a commit that no push started them for.
+#
+# Dependabot's patch and minor bumps are merged by GitHub's auto-merge, which
+# dependabot-auto-merge.yml enables with GITHUB_TOKEN — the only token a
+# Dependabot-triggered run has, because GitHub gives those runs no Actions or
+# environment secrets. The merge then counts as GITHUB_TOKEN's, and GitHub
+# starts no workflow from an event GITHUB_TOKEN created (its recursion guard).
+# So the bump landed on `dev` and nothing ran: `:dev` kept
+# the previous build, and the merged commit was never scanned. huginn.io#127
+# and huginn.io#130 are two such merges, and only the next human merge closed
+# the gap.
+#
+# `workflow_dispatch` is the one event the guard exempts, so this job asks for
+# the runs that the merge did not start. It runs nothing from the repository
+# and no third-party action; its token can start workflows and read, nothing
+# else.
+#
+# What it does NOT do yet: ci.yml's `push` and `publish` run on a push only, so
+# a dispatched run gates the commit and `:dev` keeps the previous build until
+# the next human merge. That changes with ci.yml's release stage.
+#
+# Scheduled workflows run from the default branch's copy of this file, so the
+# schedule takes effect once this file has reached `main`.
+
+on:
+  schedule:
+    - cron: "23 * * * *"   # hourly
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dev-catchup
+  cancel-in-progress: false
+
+jobs:
+  catchup:
+    name: Start missing runs on dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # `actions: write` can also dispatch, cancel or delete any other run. That
+    # is acceptable only while nothing but `gh` runs here: no checkout, no
+    # repository script, no `uses:`. Adding any of them puts the token in
+    # reach of that code.
+    permissions:
+      actions: write   # gh workflow run, and reading run lists
+      contents: read   # the dev branch's head commit
+    steps:
+      - name: Dispatch CI and Security for an unbuilt dev head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          HEAD="$(gh api "repos/$REPO/commits/dev" --jq '[.sha, .commit.committer.date] | @tsv')"
+          SHA="${HEAD%%$'\t'*}"
+          DATE="${HEAD#*$'\t'}"
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the API returned no commit id for dev"
+            exit 1
+          fi
+
+          # A commit pushed moments ago may not have its push run registered
+          # yet. Leave it to the next hour rather than start a duplicate.
+          AGE=$(( $(date -u +%s) - $(date -u -d "$DATE" +%s) ))
+          if [ "$AGE" -lt 900 ]; then
+            echo "dev head $SHA is ${AGE}s old; checking again next hour."
+            exit 0
+          fi
+
+          for WF in ci.yml security.yml; do
+            # Any push or dispatch run on dev for this commit counts, whatever
+            # its result: a failed run is for a human (or ci-triage) to look
+            # at, not something to restart every hour.
+            RUNS="$(gh api "repos/$REPO/actions/workflows/$WF/runs?head_sha=$SHA&per_page=100" \
+              --jq '[.workflow_runs[] | select(.head_branch == "dev" and (.event == "push" or .event == "workflow_dispatch"))] | length')"
+            if [ "$RUNS" -gt 0 ]; then
+              echo "$WF: dev head $SHA already has a run."
+            else
+              echo "$WF: no run for dev head $SHA; dispatching."
+              gh workflow run "$WF" --repo "$REPO" --ref dev
+            fi
+          done
