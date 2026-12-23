@@ -82,14 +82,14 @@ names deliberately carry no prefix; see "Repository settings" below.
 
 | Job | Runs | Blocks on |
 |---|---|---|
-| `check` | `cargo fmt --check`, `cargo clippy -D warnings` | any warning |
+| `check` | The version-ordering tests, `cargo fmt --check`, `cargo clippy -D warnings -W deprecated` | any warning except a deprecation |
 | `test` | `cargo test --workspace --locked` on stable and beta | stable only — beta is a non-blocking canary for the next compiler |
-| `supply-chain` | `cargo deny check` | advisories, disallowed licences, banned crates, unknown registries |
+| `supply-chain` | `cargo deny check`, retried if the advisory-database fetch hangs | disallowed licences, banned crates, unknown registries; advisories by [gate mode](#the-two-gate-modes) |
 | `coverage` | `cargo llvm-cov --fail-under-lines 80` | under 80 % workspace lines |
 | `reference` | `scripts/verify-design-package.sh` (checks 2–7) | the pinned Telegraf rejecting the reference config, a documented plugin option that does not exist, a checksum mismatch, a broken doc link |
 | `version-gate` | CHANGELOG version is valid SemVer and greater than the last tag | invalid or non-successor version |
 | `build` | Docker build per architecture into `image.tar` | build failure, Telegraf checksum mismatch |
-| `scan` | Trivy on the artefact | **fixable** CRITICAL/HIGH |
+| `scan` | Trivy on the artefact | **fixable** CRITICAL/HIGH, by [gate mode](#the-two-gate-modes) |
 | `integration` | Load the image; `integration-test.sh` then `container-test.sh` | any assertion |
 | `updates` | Load the image; `updates-test.sh` against real Debian and Ubuntu trees, then `image-updates-test.sh` against the runner's own daemon | any assertion |
 | `source-gate` / `image-gate` | Nothing. They read `toJSON(needs)` and fail if any member is not `success` | any member of their stage |
@@ -114,6 +114,38 @@ reads the version *and* the per-architecture SHA-256 out of the `Dockerfile` and
 verifies the download against them. There is one pin, it is the one
 [ADR-0011](adr/0011-telegraf-pinning.md) already describes, and bumping Telegraf
 stays the three-line Dockerfile change that ADR specifies.
+
+## The two gate modes
+
+`supply-chain` and `scan` judge a change by where it is headed:
+
+| Mode | Applies to | Fails on |
+|---|---|---|
+| **compare** | anything into `dev` — a pull request, a push, a dispatch | only what the change *adds*: an advisory its base does not have, a fixable CRITICAL/HIGH the published `:dev` image does not carry |
+| **strict** | everything else, above all `main` | every advisory, every fixable CRITICAL/HIGH, every expired suppression |
+
+A finding published against something `dev` already carries is not the fault of
+the next pull request, and failing it there also fails the update that fixes it.
+What is already on `dev` is printed as a warning. A release into `main` stays
+strict, so nothing ships with a known finding nobody has argued for.
+
+- **It fails closed.** If the base cannot be judged, the advisory check fails
+  and the image scan treats every finding as new.
+- **Bans, licences and sources block in both modes.** A change can always fix
+  what it adds there.
+- **The residual:** until the daily scans of the pipeline standard are in place,
+  a finding already on `dev` is visible only as a warning in a run and in the
+  Security tab. Nothing notifies anybody before the release pull request.
+
+## Tool pins
+
+The version of `cargo-llvm-cov` and the actionlint and Semgrep images sit in
+`.github/tool-pins.env`, read through `scripts/tool-pins.sh get`, which refuses
+a malformed value. Dependabot reads neither a `cargo install --version` nor a
+`docker run` image, so until the weekly `tool-pins.yml` arrives the file is
+bumped by hand: `GITHUB_REPOSITORY=<owner>/<repo> bash scripts/tool-pins.sh update`.
+`cargo-deny` is unpinned on purpose, so that it keeps picking up new advisory
+classes.
 
 ## What can reach a credential
 
@@ -456,9 +488,8 @@ so bumping it is a manual change to a version string and two checksums in the
 Dockerfile, plus the same version in `ci.yml` — deliberately visible in a diff
 rather than automatic, and the `reference` job fails if the two disagree.
 
-Two other things it does not update, both deliberate: `container:` references,
-so the pinned Semgrep image needs a manual bump (acceptable — the rules are
-fetched at scan time, so a pinned image still scans with current rules), and the
+Two other things it does not update: the tools in
+[`.github/tool-pins.env`](#tool-pins), and — deliberately — the
 InfluxDB and Prometheus images in `docker-compose.integration.yml`, which are
 test scaffolding whose silent bump would change what the stack test means.
 

@@ -22,14 +22,16 @@ Dependabot config, not a workflow.
 
 ## `ci.yml` — quality gates and publish
 
-**Runs on** every pull request, pushes to `dev`/`main`, and `v*.*.*` tags.
+**Runs on** every pull request, pushes to `dev`/`main`, and by hand. A manual run
+executes the gates and publishes nothing.
 
 Each job has one responsibility, and the pipeline runs in three stages —
 **Source**, **Image**, **Release** — separated by the two fan-in gates below.
 Job display names carry the stage as a prefix; the gates themselves do not, and
 must not (they are the required checks). `needs` orders everything.
 
-1. **`check`** — `cargo fmt --check` and `cargo clippy -D warnings`.
+1. **`check`** — the tests of `scripts/release-version.py`, `cargo fmt --check`
+   and `cargo clippy -D warnings -W deprecated`.
 2. **`test`** — `cargo test --workspace --locked` on stable **and** beta. Beta is
    a non-blocking canary. It fetches the pinned Telegraf binary first, without
    which the unix-only tests skip loudly.
@@ -39,8 +41,10 @@ must not (they are the required checks). `needs` orders everything.
    builder was ever compiling it. Resolver 3 is MSRV-aware and holds a
    dependency back rather than demand a newer compiler, so a broken floor does
    not announce itself — it quietly keeps the project on an older crate.
-4. **`supply-chain`** — `cargo deny check`: advisories, licences, banned crates,
-   registry sources.
+4. **`supply-chain`** — `cargo deny check`: licences, banned crates and registry
+   sources always block. Advisories block by
+   [gate mode](ci-cd.md#the-two-gate-modes): into `dev` only those the change
+   introduces, everywhere else all of them.
 5. **`coverage`** — `cargo llvm-cov --fail-under-lines 80`, workspace-aggregate
    line coverage. Uploads `lcov.info` and writes the percentage into the job
    summary, computed from the file's `LF`/`LH` records. Depends on `check`,
@@ -58,7 +62,8 @@ must not (they are the required checks). `needs` orders everything.
    `sample.conf` ([R5](risks.md)), and asserts the workflow's
    `TELEGRAF_VERSION` matches the Dockerfile's.
 7. **`version-gate`** — the top `CHANGELOG.md` version must be valid SemVer and
-   strictly greater than the last `v*` tag. Enforces **only** in a release
+   strictly greater than every `v*` tag by SemVer precedence
+   (`scripts/release-version.py`). Enforces **only** in a release
    context and is a no-op pass otherwise. It must always *run* rather than skip:
    `source-gate` counts anything that is not `success` as a failure, so a skip
    here would fail the gate and take `build` with it. Being in that gate is also
@@ -66,8 +71,9 @@ must not (they are the required checks). `needs` orders everything.
 8. **`build`** (matrix, per architecture, **native** runner) — builds the image
    exactly once into `image.tar` and uploads it as an artefact.
 9. **`scan`** (matrix) — Trivy against that artefact: a full SARIF pass to the
-   Security tab, a blocking pass on fixable CRITICAL/HIGH reading
-   `.trivyignore.yaml`, and a CycloneDX SBOM kept for 90 days.
+   Security tab, a pass on fixable CRITICAL/HIGH reading
+   `.trivyignore.yaml` that blocks by the same gate mode — into `dev` it is
+   compared with the published `:dev` image — and a CycloneDX SBOM kept for 90 days.
 10. **`integration`** (matrix, native runner) — the whole stack against a real
     database, plus the container suite that proves the image runs under the full
     hardening.
@@ -152,9 +158,9 @@ feature branches before a PR exists.
 - Findings suppressed by a reviewed in-code `// nosemgrep: <rule>` comment are
   stripped before the SARIF upload. GitHub ignores SARIF's `suppressions`
   property, so they would otherwise stay open in the Security tab forever.
-- Both the Semgrep and actionlint images are pinned by digest, and Dependabot
-  does not update `container:`/`docker run` references
-  (dependabot-core#5819) — they need a manual bump.
+- Both the Semgrep and actionlint images are pinned by digest in
+  `.github/tool-pins.env`, because Dependabot does not update `docker run`
+  references (dependabot-core#5819). See [`ci-cd.md`](ci-cd.md#tool-pins).
 - Trivy is **not** here. It lives in `ci.yml`'s `scan` job so it scans the exact
   image that ships.
 

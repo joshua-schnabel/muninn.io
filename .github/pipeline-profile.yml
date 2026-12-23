@@ -1,0 +1,45 @@
+# .github/pipeline-profile.yml — this project's side of the pipeline standard.
+#
+# Read by the shared agents and skills of joshua-schnabel/pipeline-template.
+# No workflow reads it. Everything here is public information: names, never
+# secrets. The format is specified in pipeline-template's standard/profile.md.
+
+# The commit of pipeline-template this project was last audited against. No
+# audit has run yet; adoption started from commit 319e1f4.
+standard: "none"
+
+image:
+  name: "muninn"
+  title: "muninn.io"
+  description: "Supervisor and configuration layer around Telegraf"
+  dockerhub: "jschnabel/muninn"
+  # Not `muninn`: the mirror has carried the repository's name since the first
+  # release, and operators pull it under that name.
+  ghcr: "ghcr.io/joshua-schnabel/muninn.io"
+  platforms: ["linux/amd64", "linux/arm64"]
+
+# Planned names, after huginn.io's. The maintainer has yet to create both apps;
+# if GitHub assigns another slug, correct it here.
+apps:
+  release: "muninn-release"
+  maintenance: "muninn-maintenance"
+
+release:
+  assets: ["muninn-{version}.cdx.json", "test-report.md"]
+  housekeeping_branch: "release/prepare-after-v{version}"
+
+workspace:
+  crate_prefix: "muninn"
+  source_dirs: ["muninn/src", "crates"]
+
+docs:
+  pipeline: "docs/ci-cd.md"
+  workflows: "docs/workflows.md"
+  releasing: "docs/releasing.md"
+  roadmap: "docs/roadmap.md"
+  security_audit: "docs/security-audit.md"
+  adr: "docs/adr"
+
+# Deliberate deviations from the standard. An audit reports these as N/A with
+# the reason instead of FAIL.
+deviations: []
