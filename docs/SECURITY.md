@@ -51,16 +51,10 @@ just as the Rust is. What is deliberate there:
 - **No workflow gives a token to third-party code.** `actions/checkout` writes
   its token into `.git/config` by default, and `cargo` executes `build.rs` and
   proc-macros from every dependency in the tree. Every checkout sets
-  `persist-credentials: false` except `release.yml`'s `prepare-dev`, which
-  pushes and runs nothing third-party. The release's test run is a separate job
-  with `contents: read` for exactly this reason.
+  `persist-credentials: false` except the one in `ci.yml`'s `tag` job, which
+  pushes the release tag and runs nothing third-party. The release's test run and
+  its SBOM scan are separate jobs with `contents: read` for exactly this reason.
 
-  `ci.yml`'s `publish` was the other exception until the 1.0 review, excused
-  because it runs no `cargo`. Cargo was never the whole risk: it also runs
-  `download-artifact`, `docker/login-action` twice and skopeo, all with the
-  token in `.git/config`. It now holds the credential for the single step that
-  pushes the tag, injected as a git `extraheader` — not a remote URL, which
-  would put it in argv — and removed by a `trap` including on failure.
 - **Credentials never go through argv.** A command line is world-readable on the
   runner through `/proc`. Registry credentials go to `skopeo login` on stdin and
   live in a `0600` auth file for the length of the step; API bodies and headers
@@ -68,15 +62,21 @@ just as the Rust is. What is deliberate there:
 - **Permissions are per job, not per workflow**, and default to
   `contents: read`. `security-events: write` belongs to the one job that uploads
   SARIF.
-- **Everything executable is pinned.** Third-party actions by commit SHA, the
-  Semgrep and actionlint images by digest, `cargo-deny` and `cargo-llvm-cov` by
-  version, base images by digest, and Telegraf by SHA-256
+- **Everything executable is pinned**, `cargo-deny` excepted: it stays on its
+  latest release and runs in a job without credentials. Third-party actions are
+  pinned by commit SHA, the Semgrep and actionlint images by digest,
+  `cargo-llvm-cov` by version, base images by digest, and Telegraf by SHA-256
   ([ADR-0011](adr/0011-telegraf-pinning.md)) — which the CI jobs reuse via
   `scripts/fetch-telegraf.sh` rather than pulling a mutable `telegraf:x.y.z`
   tag.
-- **Secrets are unreachable from a pull request.** The publishing jobs are
-  `if: github.event_name == 'push'`, so a PR build — including one from a fork —
-  never has the DockerHub token in its environment.
+- **Secrets are unreachable from a pull request and from an unprotected branch.**
+  They live in environments that admit `dev`, `main` or release tags only
+  ([`ci-cd.md`](ci-cd.md#where-the-secrets-live)), and the publishing jobs do not
+  run on a pull request at all. No credential acts as the maintainer: tags,
+  release commits and pull requests come from a GitHub App's one-hour token.
+- **A published image can be checked.** Every image the pipeline publishes after
+  1.0.0 carries build provenance signed through GitHub:
+  `gh attestation verify oci://docker.io/jschnabel/muninn:<version> --repo joshua-schnabel/muninn.io`.
 
 One accepted trade, stated plainly: **Dependabot patch and minor bumps of
 crates, base images and GitHub's own actions auto-merge into `dev`** once the

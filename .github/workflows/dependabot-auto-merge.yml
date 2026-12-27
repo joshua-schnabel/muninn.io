@@ -118,8 +118,8 @@ jobs:
       #
       # Third-party GitHub Actions updates are never auto-merged. An action is code that
       # runs inside the jobs that hold credentials — `push` and `publish` with
-      # DOCKERHUB_TOKEN; `publish`, `prepare-dev` and `release-dispatch` with
-      # RELEASE_PAT and the signing key — while a crate or a base image only ever runs in jobs that hold
+      # DOCKERHUB_TOKEN; `tag`, `prepare-dev` and `release-dispatch` with the
+      # release app's key — while a crate or a base image only ever runs in jobs that hold
       # none. SHA
       # pinning does not help against a malicious new release, because
       # Dependabot proposes its SHA itself, and the cooldown only buys time.

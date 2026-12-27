@@ -18,11 +18,10 @@ image:
   ghcr: "ghcr.io/joshua-schnabel/muninn.io"
   platforms: ["linux/amd64", "linux/arm64"]
 
-# Planned names, after huginn.io's. The maintainer has yet to create both apps;
-# if GitHub assigns another slug, correct it here.
+# `js-` because GitHub app names are global and the plain ones were taken.
 apps:
-  release: "muninn-release"
-  maintenance: "muninn-maintenance"
+  release: "js-muninn-release"
+  maintenance: "js-muninn-maintenance"
 
 release:
   assets: ["muninn-{version}.cdx.json", "test-report.md"]

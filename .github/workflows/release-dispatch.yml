@@ -1,30 +1,31 @@
 name: Release (dispatch)
 
 # One-click release. Pick patch / minor / major; this computes the next SemVer
-# version from the last release, stamps CHANGELOG.md and Cargo.toml, and opens an
-# auto-merging PR into main. From there the normal pipeline takes over: ci.yml
-# publishes the image (Docker Hub + ghcr) and tags vX.Y.Z, then release.yml
-# creates the GitHub Release and reopens the changelog on dev.
+# version from the last release, stamps CHANGELOG.md and the workspace version
+# (Cargo.toml *and* Cargo.lock), and opens an auto-merging PR into main. From
+# there the normal pipeline takes over:
+# ci.yml publishes the image (DockerHub + ghcr) and tags vX.Y.Z, then
+# release.yml creates the GitHub Release and reopens the changelog on dev.
 #
-# The one manual decision left is the bump type. Nothing here decides *whether*
-# to release — the changelog does, and the workflow refuses an empty one.
+# ── Automatic patch releases ─────────────────────────────────────────────
+# Weekly, the schedule below runs the same job without anyone pressing the
+# button: scripts/auto-release-check.sh decides whether `dev` holds only
+# dependency and base-image updates and is green, and if so writes the
+# changelog entry itself and releases a patch. A feature, a manifest change or
+# an MSRV raise on `dev` waits for the maintainer — the script names what it
+# waits for. Adopted with the pipeline standard, knowing the price: dependency code reaches the published image with nobody having read it. The
+# cooldowns and the gates lower that risk; they do not recognise a
+# well-disguised malicious crate. A release into `main` keeps every gate strict.
 #
-# NOTE: `workflow_dispatch` only appears in the Actions UI when the workflow file
-# is on the DEFAULT branch. Landing this on `dev` is not enough; the button shows
-# up once `main` carries it, which happens with the next dev → main merge.
-#
-# Adapted from huginn.io's workflow of the same name. Three things differ, each
-# because a rule in *this* repository requires it, and each is commented where it
-# happens: the changelog version is read through scripts/changelog-version.sh,
-# the version bump goes through scripts/set-workspace-version.sh so Cargo.lock
-# moves with Cargo.toml, and the merge is a squash because that is the only
-# method this repository enables.
-#
-# Only the repository owner may run it (the first step asserts this). RELEASE_PAT
-# is needed so the release PR triggers CI and can auto-merge — see release.yml
-# and docs/ci-cd.md. Without it the PR is still opened; you merge it by hand.
+# Only the repository owner may start it by hand (the first step asserts this). The
+# commit, the branch and the PR go through a release-app token — GitHub signs
+# the commit as the app, and the PR starts CI and can auto-merge; see
+# scripts/push-signed.sh and docs/ci-cd.md. Without the app the job fails
+# before anything is pushed.
 
 on:
+  schedule:
+    - cron: "41 7 * * 5"   # Fridays: after the week's updates and the lockfile cooldown
   workflow_dispatch:
     inputs:
       bump:
@@ -33,18 +34,30 @@ on:
         options: [patch, minor, major]
         default: patch
 
+# The writes come from the release app's token; GITHUB_TOKEN only reads —
+# the repository, and the run list the automatic check needs.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   release:
     name: Prepare and merge release
     runs-on: ubuntu-latest
+    # The release app's key comes from the `release` environment, which
+    # admits `main` and `v*.*.*` tags only. A workflow_dispatch run uses the
+    # workflow file of whichever ref it was started on, so with a repository
+    # secret a pushed branch carrying an edited copy of this file, dispatched
+    # on that branch, would have received it. The owner check below cannot
+    # stop that — it lives in the same file. docs/ci-cd.md, "Where the secrets
+    # live".
+    environment: release
     timeout-minutes: 10
-    # Least privilege per job, as everywhere else here — declared on the job
-    # rather than the workflow so adding a second job cannot inherit write.
-    permissions:
-      contents: write        # push the release branch
-      pull-requests: write   # open it, and queue auto-merge
     steps:
-      - name: Verify the triggering actor is the repository owner
+      # A schedule has no one who pressed a button; it runs main's copy of
+      # this file, which only a reviewed merge can change.
+      - name: Verify triggering actor is the repository owner
+        if: github.event_name == 'workflow_dispatch'
         env:
           ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
@@ -57,107 +70,73 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
-          fetch-depth: 0   # tags, so the base version can be computed
-          # Credentials are persisted here deliberately, unlike the jobs that run
-          # `cargo`: this job pushes a branch. It executes no third-party code —
-          # git, awk, sed, grep and gh only — which is what makes that acceptable.
-          # See docs/ci-cd.md, "What can reach a credential".
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Is an automatic patch release due?
+        id: auto
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/auto-release-check.sh
 
       # ── Commit signing ────────────────────────────────────────────────────
-      # `dev` and `main` both carry a `required_signatures` rule, so a commit
-      # this job creates with the runner's default identity is rejected at merge
-      # time — the pull request opens, every check goes green, and the merge
-      # button stays blocked with nothing failing. That is what happened after
-      # v0.2.1.
-      #
-      # The identity is read out of the key rather than hard-coded: GitHub marks
-      # a signature "Verified" only when the commit's author email matches a UID
-      # on the signing key *and* a verified email on the account that owns it.
-      # Hard-coding `github-actions[bot]` next to a personal key produces a valid
-      # signature that GitHub still shows as unverified.
-      - name: Import the commit signing key
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      # `dev` and `main` both carry a `required_signatures` rule; an unsigned
+      # commit opens a PR whose checks go green and whose merge button stays
+      # blocked with nothing failing (v0.2.1). The commit is made locally,
+      # unsigned, under a placeholder identity, and scripts/push-signed.sh
+      # recreates it through the Git database API, where GitHub signs it as the
+      # release app. Until 2026-12 it was signed with a GPG key registered on
+      # the maintainer's account; no credential here acts as the maintainer now.
+      - name: Set a local commit identity
+        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
         run: |
-          if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
-            echo "::error::GPG_PRIVATE_KEY is not set. The commit would be unsigned and the branch ruleset requires signatures — see docs/ci-cd.md."
-            exit 1
-          fi
-          printenv GPG_PRIVATE_KEY | gpg --batch --quiet --import
+          # Never published: push-signed.sh sends no author or committer, so
+          # GitHub records the app. This only lets `git commit` run.
+          git config user.name "js-muninn-release (local)"
+          git config user.email "release@localhost.invalid"
 
-          KEYID="$(gpg --list-secret-keys --with-colons | awk -F: '/^sec:/ {print $5; exit}')"
-          UIDSTR="$(gpg --list-secret-keys --with-colons "$KEYID" | awk -F: '/^uid:/ {print $10; exit}')"
-          # `Name <email>` is a convention, not a guarantee — a GPG UID may be
-          # a bare string. Splitting one of those leaves NAME and EMAIL both
-          # equal to the whole UID, which is non-empty and so passes a naive
-          # emptiness check; the commit is then authored by something that is
-          # not an address, and GitHub labels it Unverified with no obvious
-          # cause. The keyring this was set up from held exactly such a key.
-          case "$UIDSTR" in
-            *"<"*">"*) ;;
-            *) echo "::error::the signing key's first UID is '$UIDSTR' — it must be 'Name <email>'"; exit 1 ;;
-          esac
-          NAME="${UIDSTR%% <*}"
-          EMAIL="${UIDSTR##*<}"; EMAIL="${EMAIL%>}"
-          case "$EMAIL" in
-            *?@?*) ;;
-            *) echo "::error::'$EMAIL' is not an email address"; exit 1 ;;
-          esac
-          if [ -z "$NAME" ]; then
-            echo "::error::could not read a name from the signing key's UID"
-            exit 1
-          fi
-          echo "signing as $NAME <$EMAIL> with $KEYID"
+      # The release app's token, minted here and not earlier: from this point
+      # only this repository's own script runs until the commit and the PR, no
+      # third-party action. The checkout above holds no credential, and git
+      # never gets the token — the commit goes through the API. An app token,
+      # unlike GITHUB_TOKEN, makes the branch and the PR start ci.yml.
+      # The action's post step revokes the token when the job ends.
+      - name: Mint a one-hour app token
+        id: app
+        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Push the branch, open the PR, enable auto-merge — nothing else.
+          permission-contents: write
+          permission-pull-requests: write
 
-          # A passphrase is optional — a key generated for CI normally has none.
-          # When there is one it goes through a 0600 file, never argv:
-          # /proc/<pid>/cmdline is readable by every process on the runner, which
-          # is the same rule the registry credentials in ci.yml follow.
-          if [ -n "${GPG_PASSPHRASE:-}" ]; then
-            umask 077
-            printenv GPG_PASSPHRASE > "$RUNNER_TEMP/gpg-pass"
-            {
-              echo '#!/usr/bin/env bash'
-              echo "exec gpg --batch --pinentry-mode loopback --passphrase-file \"$RUNNER_TEMP/gpg-pass\" \"\$@\""
-            } > "$RUNNER_TEMP/gpg-wrap"
-            chmod +x "$RUNNER_TEMP/gpg-wrap"
-            git config gpg.program "$RUNNER_TEMP/gpg-wrap"
-          fi
-
-          git config user.name "$NAME"
-          git config user.email "$EMAIL"
-          git config user.signingkey "$KEYID"
-          git config commit.gpgsign true
-
-      - name: Compute the version, stamp the changelog, open the release PR
+      - name: Compute version, stamp changelog, open release PR
+        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
-          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          # A scheduled run has no inputs and only ever releases a patch.
+          BUMP: ${{ inputs.bump || 'patch' }}
+          TRIGGER: ${{ github.event_name }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
 
-          # Base = the higher of the latest v* tag and the topmost released
-          # changelog version, so the very first release still bumps from what
-          # the changelog documents rather than from 0.0.0.
-          #
-          # The changelog side goes through the shared script rather than a grep:
-          # it validates SemVer *before* printing, which is what keeps a heading
-          # such as `## [0.1.2$(...)]` from reaching this shell as command
-          # substitution. It exits non-zero when there is no released entry yet —
-          # the normal state on dev between releases — so a failure here means
-          # "no released version", not an error.
-          TAG_V="$(git tag -l 'v*' --sort=-v:refname | head -1 | sed 's/^v//')"
-          CL_V="$(bash scripts/changelog-version.sh 2>/dev/null || true)"
-          BASE="$(printf '%s\n%s\n' "$TAG_V" "$CL_V" | grep -E '^[0-9]' | sort -V | tail -1 || true)"
-          if [ -z "$BASE" ]; then
-            BASE=0.0.0
-          fi
+          # Base = the higher of the latest v* tag and the top CHANGELOG version,
+          # so the very first release still bumps from the changelog's version.
+          # The changelog side goes through the shared script rather than a bare
+          # grep: it validates SemVer before printing, and this value reaches a
+          # shell, a branch name and a git tag.
+          TAGS=$(git tag -l 'v*')
+          CL_V=$(bash scripts/changelog-version.sh || true)
+          BASE=$(python3 scripts/release-version.py --include "$CL_V" <<< "$TAGS")
+          [ -z "$BASE" ] && BASE=0.0.0
 
-          # ${BASE%%-*} drops any pre-release suffix: 0.2.0-rc.1 bumps from 0.2.0.
-          IFS=. read -r MA MI PA <<< "${BASE%%-*}"
+          CORE=${BASE%%+*}
+          IFS=. read -r MA MI PA <<< "${CORE%%-*}"
           case "$BUMP" in
             major) MA=$((MA+1)); MI=0; PA=0 ;;
             minor) MI=$((MI+1)); PA=0 ;;
@@ -167,90 +146,67 @@ jobs:
           N="${MA}.${MI}.${PA}"
           echo "Base $BASE + $BUMP -> $N"
 
-          if git ls-remote --tags origin "refs/tags/v${N}" | grep -q .; then
-            echo "::error::tag v${N} already exists"
-            exit 1
+          # Assigned first: a failed ls-remote inside the test would read as
+          # "no such tag".
+          remote=$(git ls-remote --tags origin "refs/tags/v${N}")
+          if [ -n "$remote" ]; then
+            echo "::error::tag v${N} already exists"; exit 1
           fi
 
-          # Refuse to cut an empty release. A version that documents nothing is
-          # worse than no release: it is the changelog, not the tag, that tells an
-          # operator whether upgrading is worth it.
+          # Refuse to cut an empty release (nothing under ## [Unreleased]).
           if ! grep -q '^## \[Unreleased\]' CHANGELOG.md; then
-            echo "::error::no ## [Unreleased] section in CHANGELOG.md"
-            exit 1
+            echo "::error::no ## [Unreleased] section in CHANGELOG.md"; exit 1
           fi
-          BODY="$(awk 'BEGIN{f=0}
-                       f && substr($0,1,4)=="## [" {exit}
-                       $0=="## [Unreleased]" {f=1; next}
-                       f && NF>0 {print}' CHANGELOG.md)"
+          BODY=$(awk 'BEGIN{f=0}
+                      f && substr($0,1,4)=="## [" {exit}
+                      $0=="## [Unreleased]" {f=1; next}
+                      f && NF>0 {print}' CHANGELOG.md)
           if [ -z "$BODY" ]; then
-            echo "::error::## [Unreleased] is empty — nothing to release."
-            exit 1
+            echo "::error::## [Unreleased] is empty — nothing to release."; exit 1
           fi
 
-          DATE="$(date +%F)"
+          DATE=$(date +%F)
           BR="release/v${N}"
           git switch -c "$BR"
 
-          # Stamp the top ## [Unreleased] as the release heading; the entries stay
-          # under it. Regex-free substring match — a dynamic awk regex holding the
-          # version's dots is mis-compiled by gawk, the same trap release.yml's
-          # notes extraction documents.
+          # Stamp the top ## [Unreleased] as the release heading (entries move
+          # under it). Regex-free substring match — a dynamic awk regex with the
+          # version's dots would be mis-compiled by gawk.
           awk -v head="## [${N}] - ${DATE}" 'BEGIN{d=0}
                d==0 && $0=="## [Unreleased]" { print head; d=1; next }
                { print }' CHANGELOG.md > CHANGELOG.new
           mv CHANGELOG.new CHANGELOG.md
 
-          # Compare and tag links. Both branches matter: the changelog carries no
-          # link section at all until the first release adds one.
+          # Compare/tag links + workspace version.
           sed -i "s#^\[Unreleased\]:.*#[Unreleased]: ${REPO_URL}/compare/v${N}...HEAD#" CHANGELOG.md || true
           if ! grep -q "^\[${N}\]:" CHANGELOG.md; then
             if grep -q '^\[Unreleased\]:' CHANGELOG.md; then
               sed -i "/^\[Unreleased\]:/a [${N}]: ${REPO_URL}/releases/tag/v${N}" CHANGELOG.md
             else
-              printf '\n[%s]: %s/releases/tag/v%s\n' "$N" "$REPO_URL" "$N" >> CHANGELOG.md
+              printf '[%s]: %s/releases/tag/v%s\n' "$N" "$REPO_URL" "$N" >> CHANGELOG.md
             fi
           fi
-
-          # Cargo.toml *and* Cargo.lock, through the shared helper. Bumping only
-          # the manifest leaves every `--locked` job failing with "cannot update
-          # the lock file" before a test runs — the two files are one fact.
+          # Manifest and lock file together, through the shared helper. Bumping
+          # only Cargo.toml leaves every `--locked` job failing with "cannot
+          # update the lock file" before a test runs — the release PR would
+          # arrive red every time.
           bash scripts/set-workspace-version.sh "$N"
 
-          git add CHANGELOG.md Cargo.toml Cargo.lock
+          # Everything set-workspace-version.sh stamps, the prose included.
+          git add CHANGELOG.md Cargo.toml Cargo.lock README.md AGENTS.md docs/CONTRIBUTING.md
           git commit -m "release: v${N}"
+          # Recreated through the API so GitHub signs it as the app, then the
+          # branch is created (or moved) to it.
+          bash scripts/push-signed.sh "$BR"
 
-          # Forced, so re-running after a failed attempt reuses the branch
-          # rather than wedging on it — but with a lease rather than
-          # unconditionally (F-13). "The branch belongs to this workflow alone"
-          # is a convention, not a guarantee: a maintainer fixing up a stalled
-          # release by hand is exactly the person whose work an unconditional
-          # `-f` would discard, and it would do so silently.
-          #
-          # The lease is the remote's current tip, read a moment ago. If it
-          # moves between the read and the push, the server rejects it and this
-          # job fails loudly instead of overwriting.
-          remote_sha="$(git ls-remote origin "refs/heads/${BR}" | cut -f1)"
-          if [ -n "$remote_sha" ]; then
-            git push --force-with-lease="refs/heads/${BR}:${remote_sha}" \
-              origin "HEAD:refs/heads/${BR}"
-          else
-            git push origin "HEAD:refs/heads/${BR}"
-          fi
-
-          if [ "$(gh pr list --head "$BR" --base main --json number --jq length)" = "0" ]; then
-            # The branch is pushed either way, so the work is never lost — see the
-            # note in docs/ci-cd.md about the repository setting this needs without RELEASE_PAT.
-            gh pr create --base main --head "$BR" \
-              --title "release: v${N}" \
-              --body "Automated **${BUMP}** release, cut from \`dev\`. Merges to \`main\` once the checks pass; the pipeline then publishes the multi-arch image to Docker Hub and ghcr, tags \`v${N}\`, and \`release.yml\` creates the GitHub Release and reopens the changelog on \`dev\`." || \
-              echo "::warning::Could not open the release PR; branch ${BR} is pushed — open it by hand. If the error mentions permissions, see docs/ci-cd.md."
-          fi
-
+          ORIGIN="Automated"
+          [ "$TRIGGER" = schedule ] && ORIGIN="Automatic, scheduled (only dependencies or base images changed since the last release)"
+          gh pr create --base main --head "$BR" \
+            --title "release: v${N}" \
+            --body "${ORIGIN} **${BUMP}** release. Merges to main once checks pass; the pipeline then publishes the image (DockerHub + ghcr), tags v${N}, and creates the GitHub Release."
           # A merge commit, not a squash: `dev → main` is the one place this
-          # repository keeps history (AGENTS.md §8, docs/CONTRIBUTING.md).
-          # Squashing here would give main a single commit whose parents dev
-          # never shares, and the next `main → dev` sync would conflict with
-          # itself. Needs "Allow merge commits" enabled — see docs/ci-cd.md.
+          # repository keeps history (docs/CONTRIBUTING.md). Squashing here would
+          # give main a single commit whose parents dev never shares, and the
+          # next `main → dev` sync would conflict with itself.
           gh pr merge --auto --merge "$BR" || \
-            echo "::warning::Could not enable auto-merge (RELEASE_PAT missing?). Merge the PR manually."
+            echo "::warning::Could not enable auto-merge (does the release app have Pull requests: write?). Merge the PR manually."

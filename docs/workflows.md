@@ -9,13 +9,13 @@ The pipeline's rationale and the repository settings it needs are
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `ci.yml` | every PR · push to `dev`/`main` | Quality gates, build-once image, publish to Docker Hub + ghcr, create the release tag |
+| `ci.yml` | every PR · push to `dev`/`main` · manual | Quality gates, build-once image, publish to Docker Hub + ghcr, provenance, release tag |
 | `security.yml` | every PR · every push | ShellCheck, actionlint, Semgrep SAST |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps, third-party actions excepted |
 | `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
-| `release-dispatch.yml` | manual, owner-only | One-click release: pick patch/minor/major |
+| `release-dispatch.yml` | manual, owner-only · Fridays | One-click release: pick patch/minor/major; automatic patch when only dependencies moved |
 
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
 each for cargo and docker, two for github-actions (GitHub's own actions, and
@@ -25,7 +25,7 @@ Dependabot config, not a workflow.
 ## `ci.yml` — quality gates and publish
 
 **Runs on** every pull request, pushes to `dev`/`main`, and by hand. A manual run
-executes the gates and publishes nothing.
+on `dev` publishes like a push to `dev`; on any other ref it only runs the gates.
 
 Each job has one responsibility, and the pipeline runs in three stages —
 **Source**, **Image**, **Release** — separated by the two fan-in gates below.
@@ -102,25 +102,27 @@ must not (they are the required checks). `needs` orders everything.
     skipped would be an unreliable thing for `build` to depend on. `push` and
     `publish` are deliberately not in either gate, because a `push`-only job
     reports `skipped` on a pull request.
-13. **`push`** (matrix, `if: push`) — needs `image-gate`, so it sees the
+13. **`push`** (matrix, push or a dispatch on `dev`) — needs `image-gate`, so it sees the
     scanned, integration-tested and updates-tested bytes and nothing else;
     skopeo copies the tarball to a staging tag by digest. Skipped on PRs, so
     registry credentials are never reachable there. Its `if:` narrows the job to
-    push events without loosening the dependency — an `if:` carrying no status
+    those events without loosening the dependency — an `if:` carrying no status
     function leaves the implicit `success()` on `needs` in place.
-14. **`publish`** (`if: push`) — assembles the multi-arch manifest from the
-    digests, mirrors it to ghcr with `skopeo copy --all`, deletes the staging
-    tags, and creates the git tag `vX.Y.Z`. It publishes **no new bytes**.
+14. **`publish`** (same condition) — checks that it was handed exactly two
+    digests, assembles the multi-arch manifest from them, mirrors it to ghcr with
+    `skopeo copy --all`, and deletes the staging tags. It publishes **no new
+    bytes**.
+15. **`attest`** — has GitHub sign build provenance for the manifest digest. Its
+    own job, so no third-party action shares the token that signs.
+16. **`tag`** (`main`, new version only) — pushes `vX.Y.Z` with the release app's
+    token, annotated with the manifest digest. Last, so no tag exists for an
+    image that failed any step before it.
 
 **Gotchas**
 
-- **No checkout in this file keeps its credentials**, `publish` included. It
-  used to, on the argument that it pushes the tag and runs no cargo — but it
-  runs `download-artifact`, two `docker/login-action` steps and skopeo with the
-  token sitting in `.git/config`. The credential now reaches only the "Create
-  git tag" step, through git's `extraheader`, removed by a `trap` even when the
-  push fails. See [`ci-cd.md`](ci-cd.md#what-can-reach-a-credential).
-- The tag is pushed with `RELEASE_PAT`. With `GITHUB_TOKEN`, GitHub's recursion
+- **No checkout in this file keeps its credentials** except the one in `tag`,
+  which exists to push. See [`ci-cd.md`](ci-cd.md#what-can-reach-a-credential).
+- The tag is pushed by the release app. With `GITHUB_TOKEN`, GitHub's recursion
   guard means `release.yml` never fires — which is exactly what happened to
   v0.1.0.
 - `updates` cell S11, a real host through WSL, **skips** on a runner and says so.
@@ -265,14 +267,12 @@ one. A failed run counts as a run; it is not restarted.
 
 - Schedules run the default branch's copy, so it does nothing until a release
   has carried it to `main`.
-- A dispatched `ci.yml` run gates and publishes nothing, so `:dev` still waits
-  for the next push. That changes with the release stage.
 - Its token may start workflows, so it must stay free of checkouts, repository
   scripts and third-party actions.
 
 ## `release.yml` — Release, SBOM, and next-cycle prep
 
-**Runs on** a `v*.*.*` tag push (created by `ci.yml`'s `publish`), or manually
+**Runs on** a `v*.*.*` tag push (created by `ci.yml`'s `tag` job), or manually
 via `workflow_dispatch` with an existing tag.
 
 1. **`resolve`** — validates the tag and splits it into `tag` and `version`.
@@ -284,13 +284,16 @@ via `workflow_dispatch` with an existing tag.
    job because it runs cargo, and the job that attaches the report can write to
    the repository. Report generation is best-effort: a formatting bug must not
    withhold a Release whose tests passed.
-3. **`github-release`** (`contents: write`) — refuses a tag that is not on
-   `main`, reads the Telegraf version out of the Dockerfile rather than repeating
-   it, then creates the Release: notes from the version's `CHANGELOG.md` section,
-   container pull commands, the manifest digest (best-effort), and the test
-   summary if there is one. Then generates an SBOM from the **published** tag and
-   attaches it. Idempotent throughout.
-4. **`prepare-dev`** — merges `main` back into `dev` so the release commits enter
+3. **`image`** (`contents: read`) — reads the manifest digest from the tag's
+   annotation, stops unless the registry still serves exactly that digest, and
+   generates the SBOM from it. Separate because Trivy is third-party code.
+4. **`github-release`** (`contents: write`) — refuses a tag that is not on
+   `main`, then creates the Release as a **draft**: notes from the version's
+   `CHANGELOG.md` section, pull commands, digest, the Telegraf version from the
+   Dockerfile, and the test summary if there is one. It attaches the report and
+   the SBOM and publishes last, because a published Release can be immutable. A
+   re-run refreshes a draft and leaves a published Release alone.
+5. **`prepare-dev`** — merges `main` back into `dev` so the release commits enter
    its ancestry, then opens an **auto-merging PR into `dev`** that reopens a
    fresh `## [Unreleased]`, repoints the compare links, and bumps the workspace
    version through `scripts/set-workspace-version.sh`. It pushes only to a
@@ -308,20 +311,21 @@ via `workflow_dispatch` with an existing tag.
 - The version bump writes `Cargo.toml` **and** `Cargo.lock`. Bumping only the
   manifest makes every `--locked` job fail before a test runs — which is how the
   housekeeping PR arrived red the first time.
-- **`if: always()` is not "run last".** It decides whether a step runs after an
-  earlier one failed; steps still execute in file order. `prepare-dev`'s
-  signing-key cleanup was written that way and placed *above* the step that
-  commits, so it deleted the key before the commit needed it and every release
-  would have failed the back-merge — v1.0.0 did. A cleanup that must follow the
-  work has to be positioned after it as well as marked `always()`.
+- `prepare-dev` does nothing for a tag that is not the tip of `main`, so
+  repairing an old Release cannot stamp `dev` with an old version.
+- If it fails, the release is complete but `dev` lacks `main`'s commits, and the
+  **next** release PR conflicts. That happened after v1.0.0. Finish the
+  back-merge by hand, with a merge commit.
 
 ## `release-dispatch.yml` — one-click release, owner-only
 
 **Runs on** manual `workflow_dispatch` with a `bump` input
-(`patch`/`minor`/`major`).
+(`patch`/`minor`/`major`), started on `main`, and on Fridays by schedule. The
+scheduled run releases a patch only if
+[nothing but dependencies moved](ci-cd.md#automatic-patch-releases).
 
-- The first step asserts `github.actor == github.repository_owner`; anyone else
-  gets a hard error.
+- On a manual run the first step asserts
+  `github.actor == github.repository_owner`; anyone else gets a hard error.
 - Computes the next version from the higher of the last `v*` tag and the top
   changelog version, read through the validating
   `scripts/changelog-version.sh`.
