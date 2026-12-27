@@ -1,38 +1,44 @@
 name: Release
 
-# Fires when ci.yml's publish job pushes the release tag `vX.Y.Z`. It does the
+# Fires when ci.yml's tag job pushes the release tag `vX.Y.Z`. It does the
 # two things that belong *after* the image is out, kept out of the image
 # pipeline on purpose:
 #   1. github-release — create the GitHub Release: notes from the matching
 #      CHANGELOG.md section, enriched with the published container images
-#      (pull commands + manifest digest).
+#      (pull commands + manifest digest) and a test summary; the full suite is
+#      re-run with coverage on the tagged commit and attached as
+#      test-report.md (scripts/test-report.sh), and an SBOM of the published
+#      image is attached beside it. Both are made in read-only jobs
+#      (test-report, image) and only uploaded by github-release.
 #   2. prepare-dev    — open an auto-merging PR into dev that reopens a fresh
-#      ## [Unreleased] block, fixes the compare links, and bumps Cargo.toml to
-#      the released version. It never pushes to main or dev directly.
+#      ## [Unreleased] block, fixes the compare links, and bumps the workspace
+#      version. Only the tag at the tip of main qualifies. It never pushes
+#      to main or dev directly.
 #
-# Tags are only ever created by publish after every gate passed, and publish
-# annotates each one with the manifest digest it produced. A hand-pushed tag
-# carries no such annotation and is refused here — so don't push v* tags by
-# hand. (It no longer starts ci.yml either: the tag is that pipeline's output,
-# not a second way into it.)
+# Tags are only ever created by ci.yml's tag job after every gate passed. A hand-pushed
+# tag would make a Release without those gates — so don't push v* tags by hand.
+# Two things now stop one from getting far: the tag has to point at a commit on
+# main, and it has to carry the `image-digest:` annotation that ci.yml writes,
+# matching what the registry currently serves for that version. ci.yml itself no
+# longer runs on tags at all, so a hand-pushed tag can no longer build or
+# publish an image either.
 #
-# NOTE: prepare-dev needs a RELEASE_PAT secret (a PAT or fine-grained token with
-# contents:write + pull-requests:write on this repo). A PR opened with the
-# built-in GITHUB_TOKEN does NOT trigger ci.yml, so its required checks would
-# never run and auto-merge would hang. With RELEASE_PAT the PR is attributed to
-# a real identity, CI runs, and auto-merge completes. Without it the PR is still
-# opened (via GITHUB_TOKEN) but you must run CI / merge it yourself.
+# NOTE: prepare-dev pushes its branch and opens its PR with a token of the
+# release GitHub App (contents:write + pull-requests:write on this repo). A PR
+# opened with the built-in GITHUB_TOKEN does NOT trigger ci.yml, so its required
+# checks would never run and auto-merge would hang; one opened by the app does.
+# Without the app the job fails before pushing; the release itself is complete
+# by then, and the housekeeping is done by hand (docs/releasing.md).
 #
-# The same GITHUB_TOKEN rule is why `publish` pushes the tag with RELEASE_PAT:
-# GitHub does not start a workflow from an event that token created, so a tag
-# pushed with it fires nothing here. v0.1.0 shipped its image, its mirror and its
-# tag, and got no Release at all, because of exactly that.
+# The same GITHUB_TOKEN rule is why ci.yml's `tag` job pushes the tag with a
+# release-app token: GitHub does not start a workflow from an event that
+# GITHUB_TOKEN created, so a tag pushed with it fires nothing here. v0.1.0 shipped
+# its image, its mirror and its tag, and got no Release at all, because of
+# exactly that.
 #
 # workflow_dispatch is the way back in when that happens — and the way to rebuild
 # a Release whose run failed halfway. It takes an existing tag and does the same
-# work the tag push would have done. For a tag that predates the digest
-# annotation it also takes the digest, because a Release has to name the bytes
-# it describes and this workflow will not guess. It creates nothing: `gh release view` makes
+# work the tag push would have done. It creates nothing: `gh release view` makes
 # creation idempotent, and every step reads the tag rather than the branch it was
 # started from.
 
@@ -48,17 +54,20 @@ on:
       digest:
         description: >-
           Manifest digest to release, sha256:... — only needed for a tag that
-          carries no `muninn-manifest-digest:` annotation, i.e. one made by hand
+          carries no `image-digest:` annotation, i.e. one made by hand
           or by a muninn from before the annotation existed.
         required: false
         type: string
+
+# Nothing at workflow level: every job below names exactly what it needs.
+permissions: {}
 
 jobs:
   # ── Resolve which tag this run is about, once ──────────────────────────────
   # Both triggers land here, so no later job has to know which one fired. The
   # dispatch input is validated before anything uses it: it reaches a shell, a
   # `git checkout` and a registry reference, and it is typed by whoever clicked
-  # the button. Same standard as scripts/changelog-version.sh applies to the
+  # the button. Same standard scripts/changelog-version.sh applies to the
   # changelog heading, and for the same reason.
   resolve:
     name: Resolve the tag
@@ -75,13 +84,17 @@ jobs:
         env:
           RAW: ${{ inputs.tag || github.ref_name }}
         run: |
-          if ! printf '%s' "$RAW" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+          # The whole string, not line by line: a dispatch input can hold a
+          # newline, and a second line would reach $GITHUB_OUTPUT below as a
+          # second `tag=`.
+          if ! [[ $RAW =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::'$RAW' is not a vX.Y.Z tag"
             exit 1
           fi
           echo "tag=$RAW" >> "$GITHUB_OUTPUT"
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
           echo "Releasing $RAW"
+
   # ── Re-run the suite on the released commit, with no write access ──────────
   # Its own job for one reason: `cargo` compiles and *executes* `build.rs` and
   # proc-macros from every dependency in the tree, and the report it produces is
@@ -107,7 +120,7 @@ jobs:
       # release does not contain.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
@@ -115,15 +128,28 @@ jobs:
           toolchain: stable
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      # The pin is read from the tag's own .github/tool-pins.env, so the report
+      # is built with the tools that release was tested with. A tag from before
+      # that file existed (v1.0.0 and older) has no pin to read, and this job fails for it — re-running such a release needs
+      # the old pin by hand.
+      - name: Read the cargo-llvm-cov pin
+        id: pin
+        # Assigned first: a failed substitution inside `echo` would not
+        # stop the step, and the job would fail later, somewhere else.
+        run: |
+          pin=$(bash scripts/tool-pins.sh get CARGO_LLVM_COV)
+          echo "llvm-cov=$pin" >> "$GITHUB_OUTPUT"
       - name: Cache cargo-llvm-cov
         id: cache-llvm-cov
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ runner.os }}-0.8.7
+          key: cargo-llvm-cov-${{ runner.os }}-${{ steps.pin.outputs.llvm-cov }}
       - name: Install cargo-llvm-cov
         if: steps.cache-llvm-cov.outputs.cache-hit != 'true'
-        run: cargo install cargo-llvm-cov --version 0.8.7 --locked
+        env:
+          VERSION: ${{ steps.pin.outputs.llvm-cov }}
+        run: cargo install cargo-llvm-cov --version "$VERSION" --locked
 
       # Without this the unix-only tests skip loudly and the report would
       # understate what was actually verified for the release.
@@ -159,8 +185,6 @@ jobs:
       # code is fit to release; this one turns a log into Markdown, and a
       # formatting bug in it must not withhold a Release whose tests passed —
       # the same reasoning the digest lookup in github-release already follows.
-      # It matters concretely: a dispatch for an *older* tag runs that tag's copy
-      # of the script, which is where the bug this fixes still lives.
       - name: Build the test report
         id: report
         continue-on-error: true
@@ -184,27 +208,169 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # ── Resolve the released image and describe it, with no write access ──────
+  # Its own job for the reason test-report is one: the SBOM comes from
+  # trivy-action, which installs Trivy — from the Actions cache when it can,
+  # with an install script when it cannot — and runs it. That is third-party
+  # code, and it used to run in github-release, next to a `contents: write`
+  # token, under a comment saying that job ran none. Here the token is
+  # read-only, and what crosses into github-release is the digest output and
+  # one artefact file.
+  image:
+    name: Released image
+    runs-on: ubuntu-latest
+    needs: resolve
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
+          fetch-depth: 0   # brings the annotated tag object, which holds the digest
+
+      # ── Tie this Release to the exact build that passed the gates ──────────
+      # ci.yml annotates the tag with the digest of the manifest its publish job
+      # scanned, integration-tested and pushed. Reading it back — and insisting
+      # the registry still resolves `:x.y.z` to it — is what makes the notes and
+      # the SBOM below describe a specific set of bytes rather than whatever
+      # currently sits behind a mutable tag.
+      #
+      # This is the v0.3.0 failure made impossible rather than unlikely: back
+      # then ci.yml also ran on the tag push, so a second build republished
+      # `:0.3.0` while this workflow was still describing the first. The trigger
+      # is gone, and this check would now catch any other route to the same
+      # divergence.
+      #
+      # Fail-closed: a tag without the annotation was either pushed by hand,
+      # which must not produce a Release, or predates the annotation — and then
+      # the `digest` input is the deliberate way to say which bytes are meant.
+      # Until 2026-12 the line read `muninn-manifest-digest:`; both are accepted.
+      - name: Resolve and verify the released image digest
+        id: image
+        env:
+          DH_REPO: ${{ vars.DOCKERHUB_USERNAME }}/muninn
+          TAG: ${{ needs.resolve.outputs.tag }}
+          V: ${{ needs.resolve.outputs.version }}
+          OVERRIDE: ${{ inputs.digest }}
+        run: |
+          # `%(contents)` is the annotated tag's whole message; the digest sits
+          # on its own `image-digest: sha256:…` line (see ci.yml).
+          # Read first, as its own command, so a `git` error stops the step
+          # instead of reading as "no digest recorded". (A tag missing locally
+          # still reads that way; the checkout above fetches it.)
+          MESSAGE="$(git tag -l --format='%(contents)' "$TAG")"
+          ANNOTATED="$(sed -nE 's/^(image|muninn-manifest)-digest: *//p' <<< "$MESSAGE" | sed -n 1p)"
+          if [ -n "$OVERRIDE" ] && [ -n "$ANNOTATED" ] && [ "$OVERRIDE" != "$ANNOTATED" ]; then
+            echo "::error::the digest input contradicts the annotation on $TAG"
+            exit 1
+          fi
+          RECORDED="${OVERRIDE:-$ANNOTATED}"
+          if [ -z "$RECORDED" ]; then
+            echo "::error::$TAG carries no image-digest annotation and no digest input was given. A Release must name the bytes it describes; re-run with the digest, or let ci.yml cut the tag."
+            exit 1
+          fi
+
+          # What the registry says the version tag points at right now. Retried:
+          # the manifest is pushed moments before the tag, and registry
+          # propagation is not instant.
+          PUBLISHED=""
+          for i in 1 2 3; do
+            PUBLISHED="$(docker buildx imagetools inspect --format '{{json .Manifest}}' \
+              "docker.io/${DH_REPO}:${V}" 2>/dev/null | jq -r '.digest // empty')" || true
+            [ -n "$PUBLISHED" ] && break
+            echo "attempt $i: manifest for ${DH_REPO}:${V} not yet visible, retrying in 10s"
+            sleep 10
+          done
+
+          # Both values come from outside this job: the tag message and the
+          # registry. Either feeds the SBOM's image reference and the release
+          # notes, so each must look like a digest before anything uses it.
+          for D in "$RECORDED" "$PUBLISHED"; do
+            if [ -n "$D" ] && ! [[ "$D" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::a digest read from $TAG or from the registry is not sha256:<64 hex>; refusing to use it"
+              exit 1
+            fi
+          done
+
+          if [ -z "$PUBLISHED" ]; then
+            echo "::error::$TAG records image digest $RECORDED but ${DH_REPO}:${V} cannot be resolved — the image is not published"
+            exit 1
+          fi
+          if [ "$RECORDED" != "$PUBLISHED" ]; then
+            echo "::error::$TAG records image digest $RECORDED but ${DH_REPO}:${V} now resolves to $PUBLISHED — something republished the tag; refusing to release bytes the gates did not see"
+            exit 1
+          fi
+          echo "digest=$RECORDED" >> "$GITHUB_OUTPUT"
+          echo "OK: $TAG and ${DH_REPO}:${V} agree on $RECORDED"
+
+      # ── SBOM for the published image ──────────────────────────────────────
+      # ci.yml already produced one per architecture from the build artefact and
+      # kept it for 90 days. This one is generated from the *published* image, so
+      # the file attached to a release describes what someone actually pulls, and
+      # outlives the CI artefact's retention.
+      #
+      # By digest, not by `:x.y.z`. An SBOM is believed — it is the document
+      # people reach for when asked what shipped — so it must name bytes rather
+      # than a mutable pointer to them. At v0.3.0 the pointer moved while this
+      # workflow was running, which is the whole reason the digest is verified
+      # above.
+      - name: Generate SBOM for the released image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ vars.DOCKERHUB_USERNAME }}/muninn@${{ steps.image.outputs.digest }}
+          format: cyclonedx
+          output: sbom.cdx.json
+          exit-code: "0"
+
+      - name: Name the SBOM after the version
+        env:
+          V: ${{ needs.resolve.outputs.version }}
+        run: |
+          if [ -s sbom.cdx.json ]; then
+            mv sbom.cdx.json "muninn-${V}.cdx.json"
+          else
+            echo "::warning::no SBOM was produced for v$V"
+          fi
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sbom
+          path: muninn-${{ needs.resolve.outputs.version }}.cdx.json
+          # The missing file is already a warning above.
+          if-no-files-found: warn
+          retention-days: 7
+
   # ── Create the GitHub Release from the CHANGELOG section ───────────────────
-  # Runs no third-party code: git, awk, jq, gh and skopeo only. That is what
-  # makes `contents: write` acceptable here.
+  # Its only actions are actions/checkout and actions/download-artifact; the
+  # rest is git, awk and gh. That is what makes `contents: write` acceptable
+  # here. The
+  # test report and the SBOM arrive as artefact files from the two read-only
+  # jobs above — keep it that way: a step that needs a third-party action or
+  # cargo belongs in one of those.
   github-release:
     name: GitHub Release
     runs-on: ubuntu-latest
-    needs: [resolve, test-report]
+    needs: [resolve, test-report, image]
     timeout-minutes: 15
     permissions:
       contents: write   # gh release create + asset upload
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
           persist-credentials: false
           fetch-depth: 0   # needed to prove the tag is on main
 
-      # Nothing protects `refs/tags/v*` server-side, so a hand-pushed tag would
-      # otherwise create a GitHub Release — and trigger prepare-dev below — for a
-      # commit that never passed a release gate. The dispatch entry point makes
-      # this check matter more, not less: it takes a tag name as input.
+      # The tag ruleset admits only the release app, so a hand-pushed tag is
+      # refused at the server. This check stays as the second line: the dispatch
+      # entry point takes a tag name as input, and a Release — and prepare-dev
+      # below — must never describe a commit that did not pass a release gate.
       #
       # The commit under test is the checkout's HEAD, i.e. the tag's commit.
       # github.sha would be the branch a dispatch was started from, which is
@@ -219,76 +385,6 @@ jobs:
             exit 1
           fi
           echo "OK: $TAG is on main"
-
-      # ── The bytes this release is about ───────────────────────────────────
-      # `publish` annotates the tag with the digest of the manifest it created,
-      # and this refuses to go on unless the registry still resolves `:x.y.z` to
-      # that exact digest.
-      #
-      # Without it, everything below described whatever the *mutable tag* poin
-      # ted at when this job happened to run. That was not hypothetical: ci.yml
-      # used to trigger on tags as well as branches, so publishing v0.3.0 built
-      # and pushed the image twice — once from the main push, once from the tag
-      # that push created — and this workflow, fired by the same tag, assembled
-      # the notes and the SBOM from whichever build had landed first. The tag
-      # trigger is gone, but a digest that can be checked is what makes it
-      # *provable* rather than merely likely, and it costs one registry lookup.
-      #
-      # Fail-closed on purpose. An unannotated tag means either a hand-pushed
-      # one, which must not produce a Release at all, or a tag from before this
-      # existed — and the dispatch input is the deliberate way to say which
-      # bytes an operator means.
-      - name: Resolve and verify the released digest
-        id: digest
-        env:
-          DH_REPO: ${{ vars.DOCKERHUB_USERNAME }}/muninn
-          TAG: ${{ needs.resolve.outputs.tag }}
-          V: ${{ needs.resolve.outputs.version }}
-          OVERRIDE: ${{ inputs.digest }}
-        run: |
-          set -euo pipefail
-
-          # The annotation, if the tag has one. `%(contents)` is empty for a
-          # lightweight tag, which is itself a signal: publish always annotates.
-          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
-          annotated="$(git for-each-ref "refs/tags/${TAG}" --format='%(contents)' \
-            | sed -n 's/^muninn-manifest-digest: *//p' | head -1)"
-
-          expected="${OVERRIDE:-$annotated}"
-          if [ -z "$expected" ]; then
-            echo "::error::${TAG} carries no muninn-manifest-digest annotation and no digest input was given. A Release must name the bytes it describes; re-run this workflow with the digest, or let ci.yml cut the tag."
-            exit 1
-          fi
-          case "$expected" in
-            sha256:*) ;;
-            *) echo "::error::'$expected' is not a sha256: digest"; exit 1 ;;
-          esac
-          if [ -n "$OVERRIDE" ] && [ -n "$annotated" ] && [ "$OVERRIDE" != "$annotated" ]; then
-            echo "::error::the digest input ($OVERRIDE) contradicts the tag's annotation ($annotated)"
-            exit 1
-          fi
-
-          # What the moving tag points at now. Retried, because a mirror can lag
-          # a moment behind a push — but a mismatch is never retried away.
-          actual=""
-          for i in 1 2 3; do
-            actual="$(docker buildx imagetools inspect --format '{{json .Manifest}}' \
-              "docker.io/${DH_REPO}:${V}" 2>/dev/null | jq -r '.digest // empty')" || true
-            [ -n "$actual" ] && break
-            echo "attempt $i: manifest for ${DH_REPO}:${V} not visible yet, retrying in 10s"
-            sleep 10
-          done
-          if [ -z "$actual" ]; then
-            echo "::error::${DH_REPO}:${V} does not resolve to a manifest — nothing to release"
-            exit 1
-          fi
-          if [ "$actual" != "$expected" ]; then
-            echo "::error::${DH_REPO}:${V} resolves to ${actual}, but ${TAG} says the release is ${expected}. The tag has been moved or the image rebuilt; refusing to describe bytes that are not the ones published."
-            exit 1
-          fi
-
-          echo "digest=$expected" >> "$GITHUB_OUTPUT"
-          echo "verified: ${DH_REPO}:${V} is ${expected}"
 
       # The Telegraf version the release notes quote. Read from the Dockerfile
       # rather than repeated here: it is the authority everywhere else in this
@@ -311,15 +407,22 @@ jobs:
         with:
           name: test-report
 
+      # Same reasoning: a missing SBOM is a warning in the image job already.
+      - name: Download the SBOM
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sbom
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DH_REPO: ${{ vars.DOCKERHUB_USERNAME }}/muninn
           GHCR_REPO: ghcr.io/${{ github.repository_owner }}/muninn.io
           V: ${{ needs.resolve.outputs.version }}
-          DIGEST: ${{ steps.digest.outputs.digest }}
+          DIGEST: ${{ needs.image.outputs.digest }}
         run: |
-          echo "Releasing v$V at $DIGEST"
+          echo "Releasing v$V"
 
           # Notes = the lines under `## [X.Y.Z]` up to the next `## [` heading.
           # Regex-free substring match: a dynamic awk regex with \[ \] is
@@ -329,21 +432,21 @@ jobs:
             f && substr($0, 1, 4) == "## [" { exit }
             f { print }
           ' CHANGELOG.md > notes.md
+          # This used to fall back to a bare "Release vX.Y.Z" line. That turned
+          # the one failure worth stopping for — a tag whose version has no
+          # changelog section, i.e. a tag that does not correspond to a release
+          # anyone wrote down — into a Release with empty notes that looked
+          # deliberate. The section is the release notes; without it there is
+          # nothing to publish.
           if [ ! -s notes.md ]; then
-            # Fail, do not invent. This used to write "Release v$V" and carry
-            # on, so a release whose changelog section was missing, misspelt or
-            # left under `## [Unreleased]` shipped with notes that said nothing
-            # — and nothing anywhere reported a problem. The version gate
-            # already refuses to build a version the changelog does not name;
-            # this is the same rule at the other end of the pipeline.
-            echo "::error::CHANGELOG.md has no '## [$V]' section. The release notes would be empty, and an empty release is worse than a failed one — add the section and re-run."
+            echo "::error::CHANGELOG.md has no '## [$V]' section — the tag and the changelog disagree about what $V is. Add the section, or delete the tag if it was pushed by hand."
             exit 1
           fi
 
-          # Container images. The digest is the one the step above verified
-          # against the registry, not a fresh lookup: two lookups a minute apart
-          # can disagree, and the whole point is that the notes name the bytes
-          # that were checked.
+          # Container images: the multi-arch manifest was published (and its
+          # ghcr mirror created) before the tag existed — ci.yml tags last. The
+          # digest was resolved and verified in the step above, so the pull
+          # commands and the digest below name the build that passed the gates.
           {
             echo ""
             echo "## Container images"
@@ -359,21 +462,27 @@ jobs:
             echo "Run it non-root, read-only, with all capabilities dropped — see"
             echo "[\`docs/hardening.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/v${V}/docs/hardening.md)."
           } >> notes.md
-          {
-            echo ""
-            echo "Manifest digest: \`docker.io/${DH_REPO}@${DIGEST}\` — [all tags](https://hub.docker.com/r/${DH_REPO}/tags)"
-            echo ""
-            echo "Pull by digest to get exactly these bytes:"
-            echo ""
-            echo '```bash'
-            echo "docker pull ${DH_REPO}@${DIGEST}"
-            echo '```'
-          } >> notes.md
+          if [ -n "$DIGEST" ]; then
+            {
+              echo ""
+              echo "Manifest digest: \`docker.io/${DH_REPO}@${DIGEST}\` — [all tags](https://hub.docker.com/r/${DH_REPO}/tags)"
+              echo ""
+              echo "Pull by digest to pin these exact bytes; the version tag is mutable."
+              echo ""
+              echo "Check that an image came from this repository's pipeline:"
+              echo ""
+              echo '```bash'
+              echo "gh attestation verify oci://docker.io/${DH_REPO}:${V} --repo ${GITHUB_REPOSITORY}"
+              echo '```'
+            } >> notes.md
+          else
+            echo "::warning::no manifest digest was resolved for ${DH_REPO}:${V}; the notes omit it"
+          fi
 
-          # Test summary from the report step above, when there is one. Its
-          # absence is already a warning annotation on the test-report job; the
-          # notes simply say nothing rather than claiming a verdict they cannot
-          # show. Silence beats an unsupported "all tests passed".
+          # Test summary from the report job, when there is one. Its absence is
+          # already a warning annotation there; the notes simply say nothing
+          # rather than claiming a verdict they cannot show. Silence beats an
+          # unsupported "all tests passed".
           if [ -s test-summary.md ]; then
             cat test-summary.md >> notes.md
           else
@@ -384,138 +493,125 @@ jobs:
           PRE=""
           case "$V" in 0.*|*-*) PRE="yes" ;; esac
 
-          if gh release view "v$V" >/dev/null 2>&1; then
-            echo "Release v$V already exists — skipping creation."
-          elif [ -n "$PRE" ]; then
-            gh release create "v$V" --title "v$V" --notes-file notes.md --prerelease
-          else
-            gh release create "v$V" --title "v$V" --notes-file notes.md
-          fi
+          # Draft first, assets second, publish last. With immutable releases
+          # switched on (docs/ci-cd.md, repository settings), a published
+          # Release's assets can neither be added nor replaced. Publishing and *then*
+          # uploading is exactly what failed at v0.2.0, when the SBOM upload
+          # was refused and prepare-dev never ran. A draft takes uploads, and
+          # publishing it is what freezes the set.
+          #
+          # Idempotent for a re-run: a draft left by a failed run gets its
+          # assets refreshed and is published; a published Release is final and
+          # is left alone — immutable means a re-run cannot repair it, only a
+          # new version can.
+          STATE="$(gh release view "v$V" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)"
+          case "$STATE" in
+            published)
+              echo "Release v$V is already published — immutable, nothing to do."
+              exit 0
+              ;;
+            none)
+              if [ -n "$PRE" ]; then
+                gh release create "v$V" --draft --verify-tag --title "v$V" --notes-file notes.md --prerelease
+              else
+                gh release create "v$V" --draft --verify-tag --title "v$V" --notes-file notes.md
+              fi
+              ;;
+            draft)
+              echo "Release v$V exists as a draft from an earlier run — refreshing it."
+              gh release edit "v$V" --notes-file notes.md
+              ;;
+          esac
 
-          # Attach (or refresh, on a re-run) the full test report, when one was
-          # produced.
+          # The full test report and the SBOM, each when one was produced.
+          # Their absence is already a warning in the job that should have made
+          # them.
           if [ -s test-report.md ]; then
             gh release upload "v$V" test-report.md --clobber
           fi
-
-      # ── SBOM for the published image ──────────────────────────────────────
-      # ci.yml already produced one per architecture from the build artefact and
-      # kept it for 90 days. This one is generated from the published image, so
-      # the file attached to a release describes what someone actually pulls,
-      # and outlives the CI artefact's retention.
-      #
-      # By digest, not by tag. A tag is a pointer that can move between this
-      # step and the one that verified it; the digest is the bytes. An SBOM that
-      # named a tag would document whatever that tag meant at scan time, which
-      # is precisely the ambiguity the step above exists to remove.
-      - name: Generate SBOM for the released image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ vars.DOCKERHUB_USERNAME }}/muninn@${{ steps.digest.outputs.digest }}
-          format: cyclonedx
-          output: sbom.cdx.json
-          exit-code: "0"
-
-      - name: Attach the SBOM
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          V: ${{ needs.resolve.outputs.version }}
-        run: |
-          if [ -s sbom.cdx.json ]; then
-            mv sbom.cdx.json "muninn-${V}.cdx.json"
+          if [ -s "muninn-${V}.cdx.json" ]; then
             gh release upload "v$V" "muninn-${V}.cdx.json" --clobber
-          else
-            echo "::warning::no SBOM was produced for v$V"
           fi
+
+          gh release edit "v$V" --draft=false
+          echo "Published v$V."
 
   # ── Reopen the changelog for the next cycle, on dev, via an auto-merge PR ──
   prepare-dev:
     name: Prepare dev for next cycle
     runs-on: ubuntu-latest
     needs: [resolve, github-release]
+    # The release app's key comes from the `release` environment
+    # (`main` and `v*.*.*` tags). A tag push runs the workflow file from the
+    # tagged commit; the tag ruleset is what keeps that safe, by letting only
+    # the release app create `v*` tags. docs/ci-cd.md, "Where the secrets live".
+    environment: release
     timeout-minutes: 10
+    # The writes come from the release app's token; GITHUB_TOKEN only reads.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
           fetch-depth: 0
-          # PAT so the branch push + PR trigger ci.yml (GITHUB_TOKEN would not).
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          # No credential here: the push uses the app token minted below.
+          persist-credentials: false
+
+      # A historical dispatch can repair its Release, but must never stamp
+      # the current dev workspace with the historical version.
+      - name: Check whether this release still heads main
+        id: current
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          released=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          main=$(git rev-parse --verify refs/remotes/origin/main)
+          if [ "$released" = "$main" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping housekeeping: ${TAG} is not the tip of main, so dev is not reopened for it."
+          fi
 
       # ── Commit signing ────────────────────────────────────────────────────
-      # `dev` and `main` both carry a `required_signatures` rule, so a commit
-      # this job creates with the runner's default identity is rejected at merge
-      # time — the pull request opens, every check goes green, and the merge
-      # button stays blocked with nothing failing. That is what happened after
-      # v0.2.1.
-      #
-      # The identity is read out of the key rather than hard-coded: GitHub marks
-      # a signature "Verified" only when the commit's author email matches a UID
-      # on the signing key *and* a verified email on the account that owns it.
-      # Hard-coding `github-actions[bot]` next to a personal key produces a valid
-      # signature that GitHub still shows as unverified.
-      - name: Import the commit signing key
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      # `dev` and `main` both carry a `required_signatures` rule; an unsigned
+      # commit opens a PR whose checks go green and whose merge button stays
+      # blocked with nothing failing (v0.2.1). The back-merge and the
+      # housekeeping commit are made locally, unsigned, under a placeholder
+      # identity, and scripts/push-signed.sh recreates both through the Git
+      # database API — the merge with both parents — where GitHub signs them
+      # as the release app. Until 2026-12 they were signed with a GPG key
+      # registered on the maintainer's account.
+      - name: Set a local commit identity
+        if: steps.current.outputs.current == 'true'
         run: |
-          if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
-            echo "::error::GPG_PRIVATE_KEY is not set. The commit would be unsigned and the branch ruleset requires signatures — see docs/ci-cd.md."
-            exit 1
-          fi
-          printenv GPG_PRIVATE_KEY | gpg --batch --quiet --import
+          # Never published: push-signed.sh sends no author or committer, so
+          # GitHub records the app. This only lets `git merge` and
+          # `git commit` run.
+          git config user.name "js-muninn-release (local)"
+          git config user.email "release@localhost.invalid"
 
-          KEYID="$(gpg --list-secret-keys --with-colons | awk -F: '/^sec:/ {print $5; exit}')"
-          UIDSTR="$(gpg --list-secret-keys --with-colons "$KEYID" | awk -F: '/^uid:/ {print $10; exit}')"
-          # `Name <email>` is a convention, not a guarantee — a GPG UID may be
-          # a bare string. Splitting one of those leaves NAME and EMAIL both
-          # equal to the whole UID, which is non-empty and so passes a naive
-          # emptiness check; the commit is then authored by something that is
-          # not an address, and GitHub labels it Unverified with no obvious
-          # cause. The keyring this was set up from held exactly such a key.
-          case "$UIDSTR" in
-            *"<"*">"*) ;;
-            *) echo "::error::the signing key's first UID is '$UIDSTR' — it must be 'Name <email>'"; exit 1 ;;
-          esac
-          NAME="${UIDSTR%% <*}"
-          EMAIL="${UIDSTR##*<}"; EMAIL="${EMAIL%>}"
-          case "$EMAIL" in
-            *?@?*) ;;
-            *) echo "::error::'$EMAIL' is not an email address"; exit 1 ;;
-          esac
-          if [ -z "$NAME" ]; then
-            echo "::error::could not read a name from the signing key's UID"
-            exit 1
-          fi
-          echo "signing as $NAME <$EMAIL> with $KEYID"
-
-          # A passphrase is optional — a key generated for CI normally has none.
-          # When there is one it goes through a 0600 file, never argv:
-          # /proc/<pid>/cmdline is readable by every process on the runner, which
-          # is the same rule the registry credentials in ci.yml follow.
-          if [ -n "${GPG_PASSPHRASE:-}" ]; then
-            umask 077
-            printenv GPG_PASSPHRASE > "$RUNNER_TEMP/gpg-pass"
-            {
-              echo '#!/usr/bin/env bash'
-              echo "exec gpg --batch --pinentry-mode loopback --passphrase-file \"$RUNNER_TEMP/gpg-pass\" \"\$@\""
-            } > "$RUNNER_TEMP/gpg-wrap"
-            chmod +x "$RUNNER_TEMP/gpg-wrap"
-            git config gpg.program "$RUNNER_TEMP/gpg-wrap"
-          fi
-
-          git config user.name "$NAME"
-          git config user.email "$EMAIL"
-          git config user.signingkey "$KEYID"
-          git config commit.gpgsign true
+      # The release app's token, minted here and not earlier: from this point
+      # only this repository's own scripts run until the commits and the PR, no
+      # third-party action. The checkout above holds no credential, and git
+      # never gets the token — the commits go through the API. An app token,
+      # unlike GITHUB_TOKEN, makes the branch and the PR start ci.yml.
+      # The action's post step revokes the token when the job ends.
+      - name: Mint a one-hour app token
+        if: steps.current.outputs.current == 'true'
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Push the branch, open the PR, enable auto-merge — nothing else.
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Open housekeeping PR into dev
+        if: steps.current.outputs.current == 'true'
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           V: ${{ needs.resolve.outputs.version }}
         run: |
@@ -542,30 +638,36 @@ jobs:
           # changelog merge is how entries get silently dropped, so this stops
           # and says what to do. The release itself is complete by this point;
           # only the back-merge is outstanding.
-          # A merge can fail for reasons that are not a conflict — a signing
-          # failure being the one this job has actually hit — and reporting one
-          # as the other sends the reader looking for a conflict that does not
-          # exist. Unmerged paths are what makes it a conflict, so ask.
           if ! git merge --no-ff --no-edit origin/main; then
-            conflicts="$(git ls-files --unmerged)"
-            git merge --abort 2>/dev/null || true
-            if [ -n "$conflicts" ]; then
-              echo "::error::merging main into dev conflicts — dev moved during the release. Do it by hand: git switch dev && git merge origin/main, resolve, then open the housekeeping PR. The release itself is complete."
+            # Only unmerged paths make it a conflict. Anything else is a
+            # different problem with a different fix, and calling it a
+            # conflict sends whoever reads it looking for changes that are
+            # not there.
+            CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            git merge --abort || true
+            if [ -n "$CONFLICTS" ]; then
+              echo "::error::merging main into dev conflicts in: ${CONFLICTS}— dev moved during the release. Do it by hand: branch from dev, git merge origin/main, resolve, run scripts/reopen-changelog.sh, then open the housekeeping PR with a merge commit. The release itself is complete."
             else
-              echo "::error::merging main into dev failed with no conflicting paths — the cause is in the git output above, not in the merge. The release itself is complete; the back-merge and the housekeeping PR are outstanding."
+              echo "::error::merging main into dev failed without a conflict — read the git output above. The release itself is complete; only the back-merge is outstanding."
             fi
             exit 1
           fi
 
           # 1) Ensure dev ends with a released ## [X.Y.Z] section and a fresh
-          #    ## [Unreleased] on top.
+          #    ## [Unreleased] on top. Reconciles both release paths:
+          #    - manual PR flow: dev now carries ## [X.Y.Z] → make that section
+          #      main's, verbatim, and move whatever dev added during the
+          #      release up into a fresh ## [Unreleased]. Not just a new heading
+          #      on top: the merge renames dev's ## [Unreleased] to the release
+          #      heading without a conflict, so entries merged while the release
+          #      was in flight end up inside the released section. The script
+          #      says why at length.
+          #    - dispatch flow (release-dispatch.yml only touched the release
+          #      branch): dev still holds the entries under ## [Unreleased] →
+          #      stamp that as ## [X.Y.Z] and open a fresh ## [Unreleased].
           if grep -q "^## \[${V}\]" CHANGELOG.md; then
-            if ! grep -q '^## \[Unreleased\]' CHANGELOG.md; then
-              awk 'BEGIN{done=0}
-                   done==0 && substr($0,1,4)=="## [" { print "## [Unreleased]"; print ""; done=1 }
-                   { print }' CHANGELOG.md > CHANGELOG.new
-              mv CHANGELOG.new CHANGELOG.md
-            fi
+            git show origin/main:CHANGELOG.md > "$RUNNER_TEMP/released-CHANGELOG.md"
+            bash scripts/reopen-changelog.sh "$V" "$RUNNER_TEMP/released-CHANGELOG.md" CHANGELOG.md
           else
             awk -v head="## [${V}] - ${DATE}" 'BEGIN{done=0}
                  done==0 && $0=="## [Unreleased]" { print "## [Unreleased]"; print ""; print head; done=1; next }
@@ -583,11 +685,11 @@ jobs:
             sed -i "/^\[Unreleased\]:/a [${V}]: ${REPO_URL}/releases/tag/v${V}" CHANGELOG.md
           fi
 
-          # 3) Keep the workspace version in step with the release — manifest and
-          #    lock file together, through the shared helper. Bumping only
+          # 3) Keep the workspace version in step with the release — manifest,
+          #    lock file and the prose that names it, through the shared helper. Bumping only
           #    Cargo.toml leaves every `--locked` job failing with "cannot update
           #    the lock file" before a test runs, which is how the housekeeping
-          #    PR would have arrived red every single release.
+          #    PR would arrive red every single release.
           bash scripts/set-workspace-version.sh "$V"
 
           if git diff --quiet; then
@@ -595,27 +697,20 @@ jobs:
             exit 0
           fi
 
-          git add CHANGELOG.md Cargo.toml Cargo.lock
+          # Everything set-workspace-version.sh stamps, the prose included: check 8
+          # of verify-design-package.sh fails when a page names another version.
+          git add CHANGELOG.md Cargo.toml Cargo.lock README.md AGENTS.md docs/CONTRIBUTING.md
           git commit -m "chore: reopen changelog and bump version after v${V}"
-
-          # A lease rather than an unconditional force (F-13). This branch is
-          # reused across retries, so the force is wanted; discarding a
-          # maintainer's hand-repair of a stalled release is not, and an
-          # unconditional `-f` cannot tell the two apart.
-          remote_sha="$(git ls-remote origin "refs/heads/${BR}" | cut -f1)"
-          if [ -n "$remote_sha" ]; then
-            git push --force-with-lease="refs/heads/${BR}:${remote_sha}" \
-              origin "HEAD:refs/heads/${BR}"
-          else
-            git push origin "HEAD:refs/heads/${BR}"
-          fi
+          # Both local commits — the back-merge and this one — are recreated
+          # through the API, so GitHub signs them as the app; then the branch
+          # is created (or moved) to the result.
+          bash scripts/push-signed.sh "$BR"
 
           if [ "$(gh pr list --head "$BR" --base dev --json number --jq length)" = "0" ]; then
-            # The branch is pushed either way, so the work is never lost — see
-            # the note in auto-pr.yml about the repository setting this needs.
+            # The branch is pushed either way, so the work is never lost.
             gh pr create --base dev --head "$BR" \
               --title "chore: prepare next cycle after v${V}" \
-              --body "Automated post-release housekeeping: fresh \`## [Unreleased]\`, updated compare links, and \`Cargo.toml\` bumped to ${V}. Merges automatically once checks pass." || \
+              --body "Automated post-release housekeeping: fresh \`## [Unreleased]\`, updated compare links, and the workspace version bumped to ${V}. Merges automatically once checks pass." || \
               echo "::warning::Could not open the housekeeping PR; branch ${BR} is pushed — open it by hand. If the error mentions permissions, see docs/ci-cd.md."
           fi
           # --merge, not --squash: this branch carries a merge commit whose
@@ -624,30 +719,4 @@ jobs:
           # Feature branches keep squashing; the ruleset allows both on dev for
           # exactly this reason.
           gh pr merge --auto --merge "$BR" || \
-            echo "::warning::Could not enable auto-merge (RELEASE_PAT missing, or merge commits not allowed on dev?). Merge the PR by hand — with a merge commit."
-
-      # The signing material outlives the one commit it exists for unless
-      # something removes it, and `always()` is the point: the case worth
-      # covering is the job that failed halfway, leaving a private key in the
-      # agent and a passphrase in a file on a runner that is about to be
-      # returned to the pool (F-13).
-      #
-      # It must be the *last* step, not merely an `always()` one. `always()`
-      # decides whether a step runs when an earlier one failed; it does not
-      # move the step to the end of the job. Placed above the step that
-      # commits, it deleted the key before the commit that needs it — which is
-      # what happened to v1.0.0.
-      #
-      # What runs between the import and the commit is this repository's own
-      # scripts and the `gh` CLI, not third-party actions; that is a materially
-      # smaller surface than ci.yml's publish job had, and it is the reason
-      # this is the lesser half of the finding.
-      - name: Remove the signing material
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/gpg-pass" "$RUNNER_TEMP/gpg-wrap"
-          gpg --batch --quiet --list-secret-keys --with-colons 2>/dev/null \
-            | awk -F: '/^fpr:/ {print $10}' \
-            | while read -r fpr; do
-                gpg --batch --yes --delete-secret-and-public-key "$fpr" 2>/dev/null || true
-              done
+            echo "::warning::Could not enable auto-merge (does the release app have Pull requests: write, and are merge commits allowed on dev?). Merge the PR by hand — with a merge commit."

@@ -44,14 +44,17 @@ check ─┬ test (stable + beta canary) ─┐
                └ updates     (the module against real host trees)
                                       ▼
                                   IMAGE GATE
-── Release (push events only) ────────┼────────────────────────────────────
+── Release (push, or a dispatch on dev) ┼──────────────────────────────────
                                       ▼
             push (per arch) → digest artefact
                                       ▼
-            publish → multi-arch manifest, ghcr mirror, tag
+            publish → multi-arch manifest, ghcr mirror
+                                      ▼
+            attest  → build provenance for the manifest digest
+                                      ▼
+            tag     → main only: vX.Y.Z, pushed by the release app
                                       ▼
             release.yml → GitHub Release + housekeeping PR into dev
-                          (needs RELEASE_PAT on the tag push, or it never starts)
 ```
 
 **The gates are the stage boundaries**, not a verdict standing beside them:
@@ -156,19 +159,19 @@ shapes are worth knowing when editing a workflow here:
 **No job runs `cargo` with a write token.** `actions/checkout` persists its
 token into `.git/config`, and `cargo` executes build scripts from every
 dependency. Every checkout therefore sets `persist-credentials: false` except
-`release.yml`'s `prepare-dev`, which pushes and runs no third-party code.
-`release.yml` is split into `test-report` (`contents: read`, runs `cargo`,
-uploads an artefact) and `github-release` (`contents: write`, downloads it) for
-exactly this reason — if you add a `cargo` step, it belongs in the first job.
+the one in `ci.yml`'s `tag` job, which exists to push and runs nothing else.
+`release.yml` is split into `test-report` and `image` (`contents: read`; they run
+`cargo` and Trivy and upload artefacts) and `github-release` (`contents: write`,
+downloads them) for exactly this reason — a step that needs `cargo` or a
+third-party action belongs in one of the first two.
 
-**`ci.yml`'s `publish` used to be the second exception**, on the argument that
-it runs no cargo. It runs `download-artifact`, two `docker/login-action` steps
-and skopeo, which is third-party code with the token in `.git/config` beside it
-— so the argument was about the wrong thing, and the exception is gone (F-13).
-The credential now reaches only the step that pushes the tag, through git's
-`extraheader` rather than a remote URL, and a `trap` removes it on the way out
-including when the push fails. A URL is argv, and argv is world-readable on the
-runner and survives in `git remote -v` for whatever runs next.
+**The release commits never meet git's credentials.** `release-dispatch.yml` and
+`prepare-dev` commit locally, unsigned, and `scripts/push-signed.sh` recreates the
+commits through the Git database API, where GitHub signs them as the release app.
+
+**`publish` holds no repository credential.** It runs third-party actions beside
+the registry token, so the tag push is a job of its own, `tag`, where nothing but
+GitHub's own actions runs (F-13).
 
 **Credentials go through stdin or a file, never argv.** `/proc/<pid>/cmdline` is
 readable by every process on the runner. `skopeo login --password-stdin` with
@@ -260,9 +263,8 @@ Two things about the button itself, both of which look like bugs and are not:
 - **It is only listed once the workflow file is on the default branch.** That is
   how `workflow_dispatch` works. A release workflow that lives only on `dev` has
   no button anywhere.
-- **Without `RELEASE_PAT` the PR does not trigger CI**, so its required checks
-  never run and auto-merge waits forever. The workflow says so in a warning
-  annotation; merge that PR by hand, or add the secret.
+- **Start it on `main`.** The `release` environment admits `main` and `v*.*.*`
+  tags only, so a run started on another branch never gets the app's key.
 
 **By hand.** The same three steps, done manually — which is also what you fall
 back to if the dispatch cannot open its PR:
@@ -284,24 +286,38 @@ gate stayed green because nothing compared the two. v0.3.0 shipped that way.
 
 A hand-pushed tag therefore publishes nothing now. It still reaches `release.yml`,
 which refuses it twice over: the commit must be on `main`, and the tag must carry
-the `muninn-manifest-digest:` annotation that `publish` writes.
+the `image-digest:` annotation that the `tag` job writes.
 
-### Why the tag is pushed with `RELEASE_PAT`
+### Automatic patch releases
+
+On Fridays `release-dispatch.yml` also runs on a schedule. If `dev` differs from
+the last release only in `Cargo.lock` or the Dockerfile's `FROM` lines — besides
+documentation, `.github/`, `.claude/` and `scripts/`, which do not ship — and is
+green, `scripts/auto-release-check.sh` writes the changelog entry and a patch
+release goes out by itself. Anything else, a Telegraf bump included, waits for
+you, and the run says what it waited for.
+
+**Accepted with the pipeline standard, December 2026:** dependency code reaches
+the published image without anyone having read it, and changes to `.github/`,
+`.claude/` and `scripts/` that ride along — an auto-merged action update included
+— reach the workflows that hold credentials within a week, without a further
+human step. The cooldowns and the strict gates into `main` lower that risk. They
+do not recognise a well-disguised malicious release. To turn it off, remove the
+`schedule` trigger.
+
+### Why the tag is pushed by an app
 
 **GitHub does not start a workflow from an event the built-in `GITHUB_TOKEN`
 created.** It is a recursion guard, it has no opt-out, and it is the single
-sharpest edge in this pipeline: `publish` pushes `vX.Y.Z`, `release.yml` listens
-on `push: tags`, and with the built-in token that push fires nothing at all.
+sharpest edge in this pipeline: with the built-in token the tag push fires
+nothing, and `release.yml` never runs.
 
 v0.1.0 was released that way and shows exactly what it costs. The image, the ghcr
 mirror and the tag were all correct — and there was no GitHub Release, no SBOM,
-no test report, and no housekeeping PR, with every job in the run green. Nothing
-reports this: the run that should have started simply does not exist.
+no test report, and no housekeeping PR, with every job in the run green.
 
-`publish`'s checkout therefore takes `RELEASE_PAT` when it is set, falling back
-to `GITHUB_TOKEN`. With the secret the release path completes on its own; without
-it, everything up to and including the tag still happens and `release.yml` has to
-be started by hand.
+The `tag` job therefore uses a one-hour token of the release app. There is no
+fallback: without the app the job fails visibly, and can be rerun once it works.
 
 ### Driving `release.yml` by hand
 
@@ -311,8 +327,8 @@ tagged commit, creates the Release with notes, test report and SBOM, and opens
 the housekeeping PR.
 
 It is safe to run more than once. `gh release view` guards creation, the asset
-uploads use `--clobber`, and `prepare-dev` exits early when `dev` is already
-prepared. Every step reads the *tag*, not the branch the button was pressed on —
+uploads use `--clobber`, and `prepare-dev` acts only for the tag at the tip of
+`main`. Every step reads the *tag*, not the branch the button was pressed on —
 which is why the "is this tag on main" check compares the checked-out commit
 rather than `github.sha`.
 
@@ -410,13 +426,10 @@ method *not* enabled — which is why `main` does not share `dev`'s history for
 those two releases. With merge commits disabled the release PR is still opened,
 but auto-merge warns and you merge it by hand.
 
-**Enable "Allow GitHub Actions to create and approve pull requests"** (Settings
-→ Actions → General → Workflow permissions). Without it the API refuses with
-*"GitHub Actions is not permitted to create or approve pull requests"*, and two
-things stop working: `auto-pr.yml` cannot open its draft PR, and the
-post-release housekeeping PR cannot be opened. Both now warn instead of failing
-— the branch is pushed either way, so nothing is lost and you open the PR by
-hand. The setting is off by default on new repositories.
+**Turn "Allow GitHub Actions to create and approve pull requests" off**
+(Settings → Actions → General → Workflow permissions). A workflow that may open
+a pull request may also *approve* one, the day a ruleset asks for a review.
+Nothing needs it: the release and housekeeping PRs are opened by the release app.
 
 **Repository variables**
 
@@ -424,36 +437,26 @@ hand. The setting is off by default on new repositories.
 |---|---|---|
 | `DOCKERHUB_USERNAME` | the Docker Hub account owning `<user>/muninn` | `push`, `publish`, the ghcr mirror |
 
-**Secrets**
+### Where the secrets live
 
-| Name | Needed for | Consequence if absent |
-|---|---|---|
-| `DOCKERHUB_TOKEN` | pushing the image | `push` fails with a message naming it; nothing is published |
-| `RELEASE_PAT` | the release tag push, the release-dispatch PR, and the post-release housekeeping PR | **`release.yml` never runs** — the tag is pushed by `GITHUB_TOKEN`, which starts no workflow, so there is no GitHub Release, SBOM or test report until you [drive it by hand](#driving-releaseyml-by-hand). The two PRs are still opened, but CI does not trigger on them and auto-merge hangs |
+In environments, never at repository level. A repository secret is readable by a
+run from **any** branch, with that branch's copy of the workflow, so whoever can
+push a branch could push one that prints it. An environment admits named refs.
 
-| `GPG_PRIVATE_KEY` | signing the commits `release.yml` and `release-dispatch.yml` create | those jobs fail with a message naming the secret. Without it the commits are unsigned, and both branch rulesets carry `required_signatures` — the pull request opens, every check goes green, and the merge button stays blocked with nothing failing |
-| `GPG_PASSPHRASE` | only if the signing key has one | gpg cannot use the key |
+| Environment | Admits | Secret | Variable | Used by |
+|---|---|---|---|---|
+| `registry` | branches `dev`, `main` | `DOCKERHUB_TOKEN` | – | `push`, `publish` |
+| `release-tag` | branch `main` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `tag` |
+| `release` | branch `main`, **tag** `v*.*.*` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `release-dispatch.yml`, `prepare-dev` |
+| `maintenance` | branch `main` | `MAINTENANCE_APP_PRIVATE_KEY` | `MAINTENANCE_APP_CLIENT_ID` | nothing yet; reserved for the scheduled maintenance workflows |
 
-**The signing key.** Generate one **for CI**, not a copy of a personal key: if it
-leaks, revoking a dedicated key costs nothing, and a personal one costs
-everything it ever signed. No passphrase is the normal choice — the private key
-is already a secret, and a passphrase beside it in the same secret store adds no
-layer.
-
-```bash
-gpg --batch --quick-generate-key "<name> <email>" ed25519 sign never
-gpg --armor --export-secret-keys <email>   # -> the GPG_PRIVATE_KEY secret
-gpg --armor --export <email>               # -> GitHub, Settings -> SSH and GPG keys
-```
-
-The email has to be **verified on the GitHub account** that holds the public key,
-or the signature is valid and GitHub still labels the commit *Unverified*. The
-workflows read the name and email out of the key's UID rather than hard-coding
-them, so whichever identity you pick is the one that signs — but that identity
-and the account must agree.
+The two GitHub Apps are named in
+[`.github/pipeline-profile.yml`](../.github/pipeline-profile.yml). Each is
+installed on this repository only, with Contents and Pull requests: write. The
+release app's key is stored **twice**, so rotating it is two updates.
 
 `GITHUB_TOKEN` is built in and needs no setup. It carries the ghcr mirror
-(`packages: write`), the git tag (`contents: write`) and the SARIF uploads
+(`packages: write`), the GitHub Release (`contents: write`) and the SARIF uploads
 (`security-events: write`).
 
 A Docker Hub **access token**, not the account password: scope it to
@@ -468,18 +471,22 @@ push path to keep correct. This settles [O2](risks.md), which had left the
 question open in favour of a ghcr-only setup needing no secrets.
 
 **Permissions.** Least privilege per job. The default is `contents: read`;
-`publish` needs `contents: write` for the tag and `packages: write` for the
-registry; `scan` needs `security-events: write` for SARIF upload.
+`publish` needs `packages: write` for ghcr; `attest` needs `id-token: write` and
+`attestations: write`, in a job of its own; `scan` needs `security-events: write` for SARIF upload.
 
 ## Dependencies
 
 **Dependabot** for Cargo crates, GitHub Actions and the Dockerfile's base
-images, weekly, one grouped PR per ecosystem. Actions are pinned by commit SHA,
-and Dependabot updates the SHA while keeping the version comment.
+images, in grouped PRs: crates and base images weekly, actions monthly. Actions
+are pinned by commit SHA, and Dependabot updates the SHA while keeping the
+version comment.
 
 `dependabot-auto-merge.yml` queues patch and minor bumps for auto-merge once the
 required checks pass. A major stays open for review — a green suite does not
-prove a major has no breaking runtime behaviour the tests miss. A 3-day cooldown
+prove a major has no breaking runtime behaviour the tests miss. So does every
+third-party action, whatever its semver step, because an action runs inside the
+jobs that hold credentials; only GitHub's own actions are queued. The rules are
+in [`workflows.md`](workflows.md). A 3-day cooldown
 applies to version updates and not to security updates, so a CVE fix is never
 delayed by it.
 

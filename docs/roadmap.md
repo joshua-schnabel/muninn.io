@@ -15,7 +15,7 @@ Releases go to `jschnabel/muninn`, mirrored to
 `ghcr.io/joshua-schnabel/muninn.io`. Pushes to `dev` publish a pre-release tag
 alongside them. `CHANGELOG.md` is the record of what has shipped and the version
 gate's authority — the next version is cut by naming it there and opening a
-`dev → main` pull request, and `publish` tags the release from it.
+`dev → main` pull request, and the pipeline tags the release from it.
 [`releasing.md`](releasing.md) is the runbook.
 
 **The staging-tag cleanup may still be failing, and a green run does not tell
