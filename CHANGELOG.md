@@ -13,6 +13,7 @@ The release pipeline reads the version from this file — see
 ### Changed
 
 - **Dependency updates wait 48 hours, once, and what needs a decision is assigned to the maintainer.** Cargo applies the minimum age itself in the weekly lockfile update, so that pull request no longer sits for three days. A major version gets a pull request of its own instead of holding back its group.
+- **Telegraf keeps itself current.** A patch or minor release of Telegraf is taken 48 hours after its publication if every gate passes, and ships as a minor release of muninn. Version and checksums are in one file, `binary-pins.env`.
 
 ### Security
 

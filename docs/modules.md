@@ -6,7 +6,7 @@ what it needs from the host, and where it stops being trustworthy.
 All modules are **off by default**. `enabled: true` is the only thing every
 module has in common.
 
-Verified against the Telegraf the `Dockerfile` pins (`TELEGRAF_VERSION`). Every
+Verified against the pinned Telegraf ([`binary-pins.env`](../binary-pins.env)). Every
 plugin option named here exists in that version's `sample.conf`, and `scripts/verify-design-package.sh` checks that
 mechanically on every pipeline run.
 

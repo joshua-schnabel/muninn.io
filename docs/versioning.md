@@ -49,7 +49,8 @@ rename them, but they follow Telegraf's own compatibility policy.
 
 A Telegraf version bump can therefore change them without muninn changing at all.
 Such a bump is treated as a **minor** release at minimum, with the change noted
-in the changelog, and as **major** if it alters metrics the MVP modules produce.
+in the changelog, and as **major** if it alters metrics the MVP modules produce. The pipeline makes
+the minor release by itself; it cannot recognise the second case.
 
 ## The runtime base image
 
@@ -87,7 +88,7 @@ accepted.
 ## Telegraf version
 
 The pinned Telegraf version is recorded in
-[ADR-0011](adr/0011-telegraf-pinning.md) and reported by `muninn version`.
+[`binary-pins.env`](../binary-pins.env) and reported by `muninn version`.
 
 muninn refuses to start if the runtime binary's version does not match the one it
 was built against. Plugin options and defaults move between minor releases, so a

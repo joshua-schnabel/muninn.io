@@ -3,7 +3,7 @@
 # Update what a known vulnerability affects, and nothing else.
 #
 # Called every 12 hours by security-updates.yml in a checkout of `dev`. It
-# changes Cargo.lock and the Dockerfile's base image in place; the workflow
+# changes Cargo.lock, the Dockerfile's base image and binary-pins.env in place; the workflow
 # turns that into a pull request.
 #
 # ── Crates ────────────────────────────────────────────────────────────────
@@ -22,8 +22,13 @@
 # pushed, asked of Docker Hub; the date inside the image can be days older. The
 # compiler image is not looked at, it does not ship.
 #
-# What it cannot fix — no release, one that needs a manifest change, a program
-# the Dockerfile downloads — it leaves. advisories.yml and image-scan.yml stay
+# ── Telegraf ──────────────────────────────────────────────────────────────
+# If the image has a finding in Telegraf: the same two attempts as for a crate,
+# with releases of the same major version. Each candidate is downloaded, checked
+# (binary-pins.sh) and scanned before it is taken.
+#
+# What it cannot fix — no release, or one that needs a manifest change — it
+# leaves. advisories.yml and image-scan.yml stay
 # red then, and the watchdog reports them the same day.
 #
 # Crates and versions are printed, never which vulnerability is meant.
@@ -159,6 +164,58 @@ if [ -s "$work/os" ]; then
       echo "Rebuilt base image $image:$tag" | tee -a "$moved"
     fi
   fi
+fi
+
+# ── Telegraf ────────────────────────────────────────────────────────────────
+# Everything in the image that is not an operating-system package is Telegraf's:
+# Trivy sees the Go modules it was built from.
+image_findings "$report" lang-pkgs | sort -u > "$work/telegraf"
+
+# try_telegraf <hours>
+try_telegraf() {
+  local new old
+  new=$(bash "$findings_dir/binary-pins.sh" newest "$1") || exit 1
+  if [ -z "$new" ]; then
+    echo "Telegraf: no newer release that is $1 hours old."
+    return 1
+  fi
+  old=$(bash "$findings_dir/binary-pins.sh" get TELEGRAF_VERSION) || exit 1
+  cp binary-pins.env "$work/pins"
+  bash "$findings_dir/binary-pins.sh" set "$new" || exit 1
+  rm -rf "$work/rootfs"
+  bash "$findings_dir/fetch-telegraf.sh" "$work/rootfs" amd64 > /dev/null || exit 1
+  trivy rootfs --quiet --scanners vuln --format json --severity CRITICAL,HIGH --ignore-unfixed \
+    --ignorefile .trivyignore.yaml --output "$work/telegraf.json" "$work/rootfs" || exit 1
+  # A binary without readable modules would look clean.
+  if ! jq -e 'any(.Results[]?; .Type == "gobinary")' "$work/telegraf.json" > /dev/null; then
+    echo "::error::Trivy did not recognise the Telegraf binary" >&2
+    exit 1
+  fi
+  image_findings "$work/telegraf.json" lang-pkgs > "$work/new" || exit 1
+  if [ -z "$(comm -13 "$work/telegraf" "$work/new")" ] && [ -n "$(comm -23 "$work/telegraf" "$work/new")" ]; then
+    cp "$work/new" "$work/telegraf"
+    echo "Updating telegraf $old -> $new" | tee -a "$moved"
+    return 0
+  fi
+  echo "Telegraf $new does not help."
+  cp "$work/pins" binary-pins.env
+  return 1
+}
+
+if [ -s "$work/telegraf" ]; then
+  try_telegraf 48 || true
+  critical=false
+  while IFS=$'\t' read -r id _ severity; do
+    [ -n "$id" ] || continue
+    rc=0
+    if [ "$severity" != CRITICAL ]; then is_critical "$id" || rc=$?; fi
+    case $rc in
+      0) critical=true; break ;;
+      1) ;;
+      *) exit 1 ;;
+    esac
+  done < "$work/telegraf"
+  if [ "$critical" = true ]; then try_telegraf 0 || true; fi
 fi
 
 if [ ! -s "$moved" ]; then echo "Nothing to propose."; fi

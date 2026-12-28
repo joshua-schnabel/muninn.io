@@ -132,7 +132,7 @@ plausible one. It is now regenerated from the renderer itself and re-verified:
 
 ```bash
 muninn --config config/muninn.example.yaml render-config > docs/reference/telegraf.reference.conf
-V=$(sed -n 's/^ARG TELEGRAF_VERSION=//p' Dockerfile)
+V=$(bash scripts/binary-pins.sh get TELEGRAF_VERSION)
 docker run --rm -v "$PWD/docs/reference:/ref:ro" "telegraf:$V" \
   telegraf config check --strict-env-handling --config /ref/telegraf.reference.conf
 ```

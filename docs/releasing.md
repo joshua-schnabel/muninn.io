@@ -40,7 +40,7 @@ Two things about the button look like bugs and are not:
   to it takes effect one release later.
 
 **On Fridays it may release a patch by itself**, when only dependencies or base
-images moved: [`ci-cd.md`](ci-cd.md#automatic-patch-releases).
+images moved: [`ci-cd.md`](ci-cd.md#automatic-releases).
 
 ## Manual release (`dev → main`)
 

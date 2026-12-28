@@ -386,16 +386,11 @@ jobs:
           fi
           echo "OK: $TAG is on main"
 
-      # The Telegraf version the release notes quote. Read from the Dockerfile
-      # rather than repeated here: it is the authority everywhere else in this
-      # repository, and a second copy is a second thing to keep in step.
-      - name: Telegraf version from the Dockerfile
+      # The Telegraf version the release notes quote, from the file the image was
+      # built with.
+      - name: Telegraf version
         run: |
-          v="$(sed -n 's/^[[:space:]]*ARG[[:space:]]\+TELEGRAF_VERSION=\([^[:space:]]*\).*/\1/p' Dockerfile | head -1)"
-          if [ -z "$v" ]; then
-            echo "::error::could not read TELEGRAF_VERSION from the Dockerfile"
-            exit 1
-          fi
+          v="$(bash scripts/binary-pins.sh get TELEGRAF_VERSION)"
           echo "TELEGRAF_VERSION=$v" >> "$GITHUB_ENV"
 
       # continue-on-error for the same reason the build step above is

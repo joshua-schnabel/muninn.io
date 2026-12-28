@@ -5,11 +5,10 @@
 
 # ── Stage 1: Telegraf, fetched by version and verified ───────────────────────
 #
-# The version and both checksums are recorded in
-# docs/adr/0011-telegraf-pinning.md. Bumping Telegraf is a deliberate change to
-# three lines here, visible in the diff — it cannot happen by rebuilding.
+# The version and both checksums are in binary-pins.env, which binary-pins.yml
+# moves by pull request. They cannot change by rebuilding.
 #
-# Why the tarball rather than `COPY --from=telegraf:1.41.0`: the image digest
+# Why the tarball rather than `COPY --from=telegraf:<version>`: the image digest
 # pins bytes muninn does not use (an entrypoint, a default config, a user
 # setup), so it churns whenever any of them changes. The checksum names exactly
 # the artefact that ships. It also keeps the build independent of Docker Hub
@@ -22,14 +21,13 @@
 # costs no manual upkeep — the same weekly PR as before, with the digest in it.
 FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS telegraf
 
-ARG TELEGRAF_VERSION=1.41.0
-ARG TELEGRAF_SHA256_AMD64=8e10ad9f5e9fec08050bdefb435fb34618cc86fde6d0fabb0eae1ace3192ccdd
-ARG TELEGRAF_SHA256_ARM64=c7cc404ac022246f6a1d02b697954013a902366296943237b828b286602e1b5c
-
 # Set by buildx per target platform.
 ARG TARGETARCH
 
+COPY binary-pins.env /tmp/binary-pins.env
+
 RUN set -eux; \
+    . /tmp/binary-pins.env; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl; \
     rm -rf /var/lib/apt/lists/*; \

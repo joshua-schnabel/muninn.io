@@ -88,13 +88,13 @@ jobs:
         run: |
           base=$(git rev-parse HEAD)
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          if git diff --quiet -- Cargo.lock Dockerfile; then
+          if git diff --quiet -- Cargo.lock Dockerfile binary-pins.env; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
-            git diff --stat -- Cargo.lock Dockerfile
+            git diff --stat -- Cargo.lock Dockerfile binary-pins.env
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-          cp Cargo.lock Dockerfile "$RUNNER_TEMP/"
+          cp Cargo.lock Dockerfile binary-pins.env "$RUNNER_TEMP/"
 
       - name: Hand the result on
         if: steps.diff.outputs.changed == 'true'
@@ -104,6 +104,7 @@ jobs:
           path: |
             ${{ runner.temp }}/Cargo.lock
             ${{ runner.temp }}/Dockerfile
+            ${{ runner.temp }}/binary-pins.env
             ${{ runner.temp }}/moved.txt
           if-no-files-found: error
           retention-days: 7
@@ -149,14 +150,14 @@ jobs:
             exit 1
           fi
           base_tree=$(gh api "$api/commits/$BASE" --jq .tree.sha)
-          lock=$(jq -n --rawfile f "$DIR/Cargo.lock" '{content: ($f | @base64), encoding: "base64"}' \
-            | gh api -X POST "$api/blobs" --input - --jq .sha)
-          dockerfile=$(jq -n --rawfile f "$DIR/Dockerfile" '{content: ($f | @base64), encoding: "base64"}' \
-            | gh api -X POST "$api/blobs" --input - --jq .sha)
-          tree=$(jq -n --arg base_tree "$base_tree" --arg lock "$lock" --arg dockerfile "$dockerfile" \
-            '{base_tree: $base_tree, tree: [
-               {path: "Cargo.lock", mode: "100644", type: "blob", sha: $lock},
-               {path: "Dockerfile", mode: "100644", type: "blob", sha: $dockerfile}]}' \
+          entries='[]'
+          for file in Cargo.lock Dockerfile binary-pins.env; do
+            blob=$(jq -n --rawfile f "$DIR/$file" '{content: ($f | @base64), encoding: "base64"}' \
+              | gh api -X POST "$api/blobs" --input - --jq .sha)
+            entries=$(jq -c --arg path "$file" --arg sha "$blob" \
+              '. + [{path: $path, mode: "100644", type: "blob", sha: $sha}]' <<< "$entries")
+          done
+          tree=$(jq -n --arg base_tree "$base_tree" --argjson tree "$entries" '{base_tree: $base_tree, tree: $tree}' \
             | gh api -X POST "$api/trees" --input - --jq .sha)
 
           # The same update on the same commit is already proposed: leave it, or
