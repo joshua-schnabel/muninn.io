@@ -41,4 +41,7 @@ docs:
 
 # Deliberate deviations from the standard. An audit reports these as N/A with
 # the reason instead of FAIL.
-deviations: []
+deviations:
+  - id: SET-07
+    reason: "Docker Hub cannot limit a personal access token to one repository; that takes an organization access token on a paid plan. The token is limited to read, write and delete and exists only in the registry environment. docs/ci-cd.md states the remaining risk."
+    decided: "2026-12-28"
