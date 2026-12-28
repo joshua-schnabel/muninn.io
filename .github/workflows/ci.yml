@@ -38,7 +38,7 @@ env:
   # The version the Dockerfile pins and the reference configuration is verified
   # against. Kept here so the reference job and the image cannot drift; the
   # Dockerfile remains the authority and is checked against this value.
-  TELEGRAF_VERSION: "1.39.2"
+  TELEGRAF_VERSION: "1.41.0"
 
 # ── Pipeline shape ─────────────────────────────────────────────────────────
 #

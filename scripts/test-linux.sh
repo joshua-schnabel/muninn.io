@@ -20,7 +20,7 @@
 
 set -euo pipefail
 
-TELEGRAF_VERSION="1.39.2"
+TELEGRAF_VERSION="1.41.0"
 RUST_IMAGE="rust:1.88-slim"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

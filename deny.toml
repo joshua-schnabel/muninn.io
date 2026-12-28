@@ -29,7 +29,21 @@
 # front of whoever reads a green gate, not only in this file.
 # Shape of an entry — the comment above it carries the full argument:
 #   { id = "RUSTSEC-YYYY-NNNN", reason = "expires YYYY-MM-DD — <why it cannot be reached>" },
-ignore = []
+ignore = [
+    # Two crates nobody maintains any more. Neither advisory reports a
+    # vulnerability and neither has a version to move to, so both are accepted
+    # for three months rather than replaced in a hurry; the maintainer agreed to
+    # that on 2026-12-28. At the expiry the question is whether to replace them,
+    # not whether to move the date.
+    #
+    # The YAML parser under serde_yaml_ng. The only YAML muninn parses is its own
+    # configuration file, written by the operator and mounted read-only. No
+    # network input reaches the parser.
+    { id = "RUSTSEC-2024-0449", reason = "expires 2027-03-28 — unmaintained, no known vulnerability; unsafe-libyaml only parses the operator's own configuration file" },
+    # The duration parser under humantime-serde. Same single input: the `30s` and
+    # `5m` values in that file.
+    { id = "RUSTSEC-2026-0542", reason = "expires 2027-03-28 — unmaintained, no known vulnerability; humantime only parses durations from the operator's own configuration file" },
+]
 
 # ── Licences ─────────────────────────────────────────────────────────────────
 [licenses]
