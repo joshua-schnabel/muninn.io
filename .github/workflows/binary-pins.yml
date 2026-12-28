@@ -179,7 +179,7 @@ jobs:
             if [ "$major" = true ]; then
               echo "**A major version: this one is yours to merge.**"
             else
-              echo "**Merges by itself** once every required check has passed. The next automatic release is a minor one."
+              echo "**Merges by itself** once every required check has passed."
             fi
           } > "$RUNNER_TEMP/body.md"
           if [ -n "$state" ]; then

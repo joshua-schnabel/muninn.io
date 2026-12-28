@@ -48,9 +48,11 @@ Telegraf, not from muninn. They are stable in the sense that muninn does not
 rename them, but they follow Telegraf's own compatibility policy.
 
 A Telegraf version bump can therefore change them without muninn changing at all.
-Such a bump is treated as a **minor** release at minimum, with the change noted
-in the changelog, and as **major** if it alters metrics the MVP modules produce. The pipeline makes
-the minor release by itself; it cannot recognise the second case.
+Such a bump is a **patch** release like any other dependency update, made by the
+pipeline, and the changelog names the new Telegraf version. It is **major** if it
+alters metrics the MVP modules produce. The pipeline cannot recognise that case:
+whoever notices it, or merges a Telegraf major, starts the release by hand with
+the right step. Until 2026-12-29 every Telegraf bump was at least a minor.
 
 ## The runtime base image
 
@@ -59,7 +61,7 @@ Dependabot. A bump within a Debian release is an update and needs no version
 bump of its own.
 
 A bump across a **Debian major release** is treated as a **minor** release at
-minimum, for the same reason a Telegraf bump is: the updates module runs the
+minimum: the updates module runs the
 image's own `apt` and `dpkg` against the host's package state, so the machinery
 producing `muninn_updates_pending` changes even though muninn does not. CI
 covers it — `scripts/updates-test.sh` runs against real Debian and Ubuntu trees

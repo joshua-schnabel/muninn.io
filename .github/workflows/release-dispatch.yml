@@ -11,7 +11,7 @@ name: Release (dispatch)
 # Weekly, the schedule below runs the same job without anyone pressing the
 # button: scripts/auto-release-check.sh decides whether `dev` holds only
 # dependency, Telegraf and base-image updates and is green, and if so writes the
-# changelog entry itself and releases a patch, or a minor if Telegraf moved. A feature, a manifest change or
+# changelog entry itself and releases a patch. A feature, a manifest change or
 # an MSRV raise on `dev` waits for the maintainer — the script names what it
 # waits for. Adopted with the pipeline standard, knowing the price: dependency code reaches the published image with nobody having read it. The
 # cooldowns and the gates lower that risk; they do not recognise a
@@ -136,9 +136,8 @@ jobs:
         if: (github.event_name == 'workflow_dispatch' && !inputs.security) || steps.auto.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          # An automatic run has no input; the check above decides: a patch, or a
-          # minor if Telegraf moved.
-          BUMP: ${{ inputs.bump || steps.auto.outputs.bump }}
+          # An automatic run has no input and only ever releases a patch.
+          BUMP: ${{ inputs.bump || 'patch' }}
           AUTOMATIC: ${{ steps.auto.outputs.due }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
