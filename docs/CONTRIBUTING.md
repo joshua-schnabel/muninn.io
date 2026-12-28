@@ -2,8 +2,9 @@
 
 ## Before you start
 
-muninn is feature-complete and released — `1.0.0` is the current version, and
-the surfaces in [`versioning.md`](versioning.md) are frozen. Read
+muninn is feature-complete and released (the
+[latest release](https://github.com/joshua-schnabel/muninn.io/releases/latest)
+names the current version), and the surfaces in [`versioning.md`](versioning.md) are frozen. Read
 [`architecture.md`](architecture.md) for the shape of the thing, and
 [`roadmap.md`](roadmap.md) for what is still open.
 
@@ -54,7 +55,7 @@ cargo fmt --all -- --check
 cargo lint          # clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 cargo t-all         # test --workspace
 cargo audit-all     # deny check
-cargo cov-ci        # coverage, ≥80% workspace lines
+cargo cov-ci        # coverage gate over the workspace's lines
 ```
 
 CI enforces every one of these on every PR, and adds the image build, the Trivy

@@ -192,8 +192,7 @@ jobs:
           # arrive red every time.
           bash scripts/set-workspace-version.sh "$N"
 
-          # Everything set-workspace-version.sh stamps, the prose included.
-          git add CHANGELOG.md Cargo.toml Cargo.lock README.md AGENTS.md docs/CONTRIBUTING.md
+          git add CHANGELOG.md Cargo.toml Cargo.lock
           git commit -m "release: v${N}"
           # Recreated through the API so GitHub signs it as the app, then the
           # branch is created (or moved) to it.

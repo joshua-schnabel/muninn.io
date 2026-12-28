@@ -6,8 +6,8 @@ what it needs from the host, and where it stops being trustworthy.
 All modules are **off by default**. `enabled: true` is the only thing every
 module has in common.
 
-Verified against **Telegraf 1.41.0**. Every plugin option named here exists in
-that version's `sample.conf`, and `scripts/verify-design-package.sh` checks that
+Verified against the Telegraf the `Dockerfile` pins (`TELEGRAF_VERSION`). Every
+plugin option named here exists in that version's `sample.conf`, and `scripts/verify-design-package.sh` checks that
 mechanically on every pipeline run.
 
 ## At a glance
@@ -540,7 +540,8 @@ commands = [["/usr/local/bin/muninn", "update-check"]]
 environment = ["HOSTFS=/hostfs", "TMPDIR=/run/muninn"]
 ```
 
-Telegraf has no package input plugin — all 249 in 1.41.0 were checked — so
+Telegraf has no package input plugin
+([ADR-0009](adr/0009-updates-module-approach.md) records the check), so
 `exec` is the only route available, and what it executes is muninn itself. There
 is no separate helper binary to keep in step, and the same command is available
 to an operator:

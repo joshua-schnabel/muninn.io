@@ -24,7 +24,8 @@ Telegraf has no plugin for either ([ADR-0009](docs/adr/0009-updates-module-appro
 operational metrics are a separate surface on the health port
 ([`docs/self-metrics.md`](docs/self-metrics.md)).
 
-**Status: released. `1.0.0` is the current version and the stable surfaces in
+**Status: released. The [latest release](https://github.com/joshua-schnabel/muninn.io/releases/latest)
+names the current version. The stable surfaces in
 [`docs/versioning.md`](docs/versioning.md) are frozen; `dev` keeps publishing
 pre-release images alongside it.**
 [`docs/roadmap.md`](docs/roadmap.md) carries what is still open and is the one
@@ -125,11 +126,13 @@ cargo build --release --locked
 Aliases for all of these are in `.cargo/config.toml` (`cargo lint`, `cargo t-all`,
 `cargo cov-ci`, `cargo audit-all`).
 
-The design package's own verification, which CI does not yet run:
+The design package's own verification, part of `scripts/verify-design-package.sh`,
+which CI runs in the `reference` job:
 
 ```bash
 # the reference TOML must be accepted by the pinned Telegraf
-docker run --rm -v "$PWD/docs/reference:/ref:ro" telegraf:1.41.0 \
+V=$(sed -n 's/^ARG TELEGRAF_VERSION=//p' Dockerfile)
+docker run --rm -v "$PWD/docs/reference:/ref:ro" "telegraf:$V" \
   telegraf config check --strict-env-handling --config /ref/telegraf.reference.conf
 ```
 
@@ -234,7 +237,7 @@ response, and a hand-written fake agrees with whoever wrote it. Only
   The Docker build is the real MSRV gate.
 - **Testing:** unit tests inline in `#[cfg(test)]`; cross-crate and whole-binary
   behaviour in `muninn/tests/`. **Don't sleep — poll.** Tests touching the
-  environment must be serialised. ≥80 % workspace line coverage.
+  environment must be serialised. Line coverage has a floor, `--fail-under-lines`.
   [`docs/testing.md`](docs/testing.md)
 
 ---
@@ -280,6 +283,10 @@ explicitly and flagged in the PR.
   cargo-deny gating advisories and licences, OpenSSL banned outright.
   `advisories.yml` and `image-scan.yml` repeat the checks daily, because a finding
   needs no commit to become true.
+- **An unfixed critical or high finding stays out of public places.** It goes to
+  Joshua directly and into a private security advisory, never into a commit, pull
+  request, issue, changelog or run title before a release contains the fix. That
+  includes naming the CVE or package that still blocks a release.
 - **A failed check never reports a healthy value.** This is the project's
   sharpest rule: `0 updates` when the check failed is worse than no metric at
   all, because an alert rule cannot tell them apart afterwards.
