@@ -8,7 +8,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 The release pipeline reads the version from this file — see
 [`docs/ci-cd.md`](docs/ci-cd.md). Never hand-push a `v*` tag.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-28
 
 ### Security
 
@@ -34,7 +34,7 @@ The release pipeline reads the version from this file — see
 
 ### Changed
 
-- **Telegraf is now 1.41.0, and no image finding is suppressed any more.** The six expired `.trivyignore.yaml` entries (five for rclone, one for gRPC-Go) are deleted, because this release carries the fixes. None of the breaking changes in Telegraf 1.40 and 1.41 touches the twelve plugins muninn renders; the one changed agent default, `skip_processors_after_aggregators`, was always written out explicitly. `serde_json` and `tokio` move past five RustSec advisories, and the base images are current. `unsafe-libyaml` and `humantime` are unmaintained with no version to move to and no known vulnerability; both only read the operator's own configuration file, and `deny.toml` accepts them until 2027-03-28.
+- **Telegraf is now 1.41.0.** The six expired `.trivyignore.yaml` entries (five for rclone, one for gRPC-Go) are deleted, because this release carries the fixes. One new entry, valid until 2027-01-31, covers a finding whose fix no Telegraf release carries yet; the file says why muninn does not reach the affected code. None of the breaking changes in Telegraf 1.40 and 1.41 touches the twelve plugins muninn renders; the one changed agent default, `skip_processors_after_aggregators`, was always written out explicitly. `serde_json` and `tokio` move past five RustSec advisories, and the base images are current. `unsafe-libyaml` and `humantime` are unmaintained with no version to move to and no known vulnerability; both only read the operator's own configuration file, and `deny.toml` accepts them until 2027-03-28.
 - **Two CI checks retry a failed download instead of failing on the first one.** The plugin-option check reported existing options as missing when GitHub answered 503, and the `updates` fixtures failed without saying why. Both now try again, name the reason, and still fail if nothing works.
 
 - **Releases no longer act as the maintainer, and a published image can be checked.** The release tag, commits and pull requests come from a GitHub App's one-hour token instead of `RELEASE_PAT`, and GitHub signs the commits instead of a GPG key. Every secret moved from the repository, where a run on any branch could read it, into environments that admit `dev`, `main` or release tags only. The image carries signed build provenance: `gh attestation verify oci://docker.io/jschnabel/muninn:<version> --repo joshua-schnabel/muninn.io`. The tag is pushed last, by a job of its own, and a Release is published only once its assets are attached. The release commit now includes the pages that name the current version; it left them out, so the next one-click release would have failed the project's own check.
@@ -682,7 +682,8 @@ project brief:
 - There is no `inputs.load`; the `load` and `system` modules merge into one
   plugin instance.
 
-[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.0
 [1.0.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.0.0
 [0.3.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v0.3.0
 [0.2.1]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v0.2.1
