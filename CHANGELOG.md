@@ -10,6 +10,15 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+### Changed
+
+- **Dependency updates wait 48 hours, once, and what needs a decision is assigned to the maintainer.** Cargo applies the minimum age itself in the weekly lockfile update, so that pull request no longer sits for three days. A major version gets a pull request of its own instead of holding back its group.
+
+### Fixed
+
+- **No crate younger than 48 hours merges unattended.** Dependabot's cooldown covers the version it picks, not the one Cargo writes into `Cargo.lock` (dependabot-core#16428), so one pull request locked a release that was nine hours old. Every new lock entry is now checked against the crates.io index.
+- **The weekly lockfile pull request lists its changes again.** Colour codes in Cargo's output kept the list of updated crates, and of those held back by `rust-version`, empty.
+
 ## [1.1.0] - 2026-12-28
 
 ### Security

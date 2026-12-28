@@ -142,7 +142,7 @@ The version of `cargo-llvm-cov` and the actionlint and Semgrep images sit in
 `.github/tool-pins.env`, read through `scripts/tool-pins.sh get`, which refuses
 a malformed value. Dependabot reads neither a `cargo install --version` nor a
 `docker run` image, so the weekly `tool-pins.yml` proposes the bumps in a pull
-request, which waits for review.
+request, which is assigned to you and waits.
 `cargo-deny` is unpinned on purpose, so that it keeps picking up new advisory
 classes.
 
@@ -492,9 +492,14 @@ required checks pass. A major stays open for review — a green suite does not
 prove a major has no breaking runtime behaviour the tests miss. So does every
 third-party action, whatever its semver step, because an action runs inside the
 jobs that hold credentials; only GitHub's own actions are queued. The rules are
-in [`workflows.md`](workflows.md). A 3-day cooldown
-applies to version updates and not to security updates, so a CVE fix is never
-delayed by it.
+in [`workflows.md`](workflows.md). What is not queued is assigned to you.
+
+**A release has to be 48 hours old** before anything takes it unattended. For
+actions and base images that is Dependabot's cooldown, which does not apply to its
+security updates. For crates the workflow checks the age itself, security updates
+included; a security update that is still too young is assigned to you, and
+merging a critical one early is your decision. A crate update is checked again
+48 hours later.
 
 **Telegraf is not covered.** Dependabot does not track `dl.influxdata.com` URLs,
 so bumping it is a manual change to a version string and two checksums in the
@@ -502,8 +507,7 @@ Dockerfile, plus the same version in `ci.yml` — deliberately visible in a diff
 rather than automatic, and the `reference` job fails if the two disagree.
 
 **Transitive crates** come from `lockfile-maintenance.yml`, a weekly `cargo update`
-that waits three days, is checked again for advisories and yanked crates, and then
-merges without a human. No gate recognises a well-disguised malicious release;
+that takes only releases at least 48 hours old and merges without a human. No gate recognises a well-disguised malicious release;
 the wait only buys the time in which one is usually found.
 
 Two other things Dependabot does not update: the tools in

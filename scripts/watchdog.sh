@@ -16,9 +16,9 @@
 #   - the newest push or dispatch run of CI or Security on `dev` or `main` not
 #     green
 #   - the newest run of a scheduled or release workflow failed — among them
-#     advisories.yml (an advisory without a fix), image-scan.yml, release.yml —
-#     and the newest run of the weekly lockfile update, which the daily
-#     cooldown run of the same workflow would otherwise hide
+#     advisories.yml (an advisory without a fix), image-scan.yml, release.yml.
+#     No workflow has two schedules: one that did would hide the older run
+#     behind the newer one
 #   - a release PR into `main`, or the housekeeping PR a release opens into
 #     `dev`, open longer than two days
 #   - a workflow GitHub disabled for inactivity, which it does to schedules in
@@ -127,47 +127,6 @@ for workflow in advisories.yml image-scan.yml lockfile-maintenance.yml tool-pins
         esac
       done
 done
-
-# A workflow with two schedules hides one behind the other. On Mondays the
-# lockfile update runs at 04:41 and the daily cooldown run at 06:17, so a
-# failed update is no longer the newest run when this script looks at 07:37 —
-# the cooldown run is green, and the lockfile stops moving without a report.
-# So for that workflow the newest run in which the update job actually ran
-# counts too — with the run's conclusion, which also covers the proposal job
-# that follows the update. Jobs are read per run, newest first, until one did
-# not skip.
-newest_job() {
-  local workflow=$1 job=$2 runs id run_conclusion job_conclusion
-  grep -qxF ".github/workflows/$workflow" "$work/workflows" || return 0
-  runs=$(gh run list --repo "$repo" --workflow "$workflow" --limit 20 \
-           --json databaseId,status,conclusion \
-           --jq '.[] | select(.status == "completed") | "\(.databaseId) \(.conclusion)"')
-  while read -r id run_conclusion; do
-    [ -n "$id" ] || continue
-    job_conclusion=$(gh api "repos/$repo/actions/runs/$id/jobs" \
-                       --jq ".jobs[] | select(.name == \"$job\") | .conclusion")
-    case $job_conclusion in
-      # Cancelled by hand says nothing about the update; look further back.
-      ''|skipped|cancelled) continue ;;
-    esac
-    printf '%s\t%s\n' "$run_conclusion" "https://github.com/$repo/actions/runs/$id"
-    return 0
-  done <<< "$runs"
-  # None of them ran the job: it was renamed, or the weekly schedule stopped.
-  # Either way the lockfile is not moving, and silence would hide it.
-  printf 'missing\t%s\n' "https://github.com/$repo/actions/workflows/$workflow"
-}
-newest_job lockfile-maintenance.yml "cargo update" \
-  | while IFS=$'\t' read -r conclusion url; do
-      # The same run may already be reported as the workflow's newest.
-      grep -qF "($url)" "$found" && continue
-      case $conclusion in
-        failure|timed_out|startup_failure)
-          add "failed-lockfile-update" "The weekly lockfile run (\`cargo update\` and its proposal) failed — [run]($url)." ;;
-        missing)
-          add "missing-lockfile-update" "None of the last 20 runs of [\`lockfile-maintenance.yml\`]($url) ran \`cargo update\` — the job was renamed or its schedule stopped." ;;
-      esac
-    done
 
 # ── Workflows GitHub switched off ───────────────────────────────────────────
 # For inactivity only: a workflow disabled by hand was disabled on purpose.
