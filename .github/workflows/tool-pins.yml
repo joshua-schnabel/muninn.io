@@ -20,7 +20,7 @@ name: Tool pins
 # These tools run in CI as third-party code, Semgrep with the right to upload
 # to the Security tab. That is the same class as a third-party action, which
 # Dependabot proposes and the maintainer merges; this PR is treated the same.
-# The cooldown is in scripts/tool-pins.sh: a release must be a week old, and
+# The cooldown is in scripts/tool-pins.sh: a release must be 48 hours old, and
 # Semgrep's own promotion to `latest` stands in for it there. The watchdog
 # reports the PR if it stays open, and this workflow if it fails.
 #
@@ -163,6 +163,16 @@ jobs:
           blob=$(jq -n --rawfile f "$PINS" '{content: ($f | @base64), encoding: "base64"}' \
             | gh api -X POST "$api/blobs" --input - --jq .sha)
 
+          # Assigned to the maintainer, because GitHub notifies an assignee. Also
+          # called for an unchanged PR, in case it failed the first time; for
+          # somebody already assigned it changes nothing.
+          assign() {
+            local number
+            number=$(gh pr view "$BRANCH" --json number --jq .number)
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${number}/assignees" \
+              -f "assignees[]=${GITHUB_REPOSITORY_OWNER}" --silent
+          }
+
           # Already proposed: an open PR's branch holds this very file. Leave it,
           # so its checks are not rerun for nothing. Only for an open PR — one
           # the maintainer closed is offered again.
@@ -174,6 +184,7 @@ jobs:
           fi
           if [ "$current" = "$blob" ]; then
             echo "The open proposal already holds these pins; nothing to do."
+            assign
             exit 0
           fi
 
@@ -205,7 +216,7 @@ jobs:
             printf '%s\n' "$moved"
             echo '```'
             echo
-            echo "A release is taken once it has been out for a week; for Semgrep, the tag \`latest\` points to. Images are pinned by the digest of their multi-arch index."
+            echo "A release is taken once it has been out for 48 hours; for Semgrep, the tag \`latest\` points to. Images are pinned by the digest of their multi-arch index."
             echo
             echo "**Not merged automatically.** These tools run in CI as third-party code, like a third-party action. Check the release notes for anything that changes what a job reads from them — \`scripts/test-report.sh\` reads cargo-llvm-cov's coverage table — then merge."
           } > "$RUNNER_TEMP/body.md"
@@ -218,3 +229,4 @@ jobs:
               --title "chore(ci): bump tool pins" \
               --body-file "$RUNNER_TEMP/body.md"
           fi
+          assign

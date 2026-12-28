@@ -46,7 +46,7 @@ are exercised by the run that carries them.
 |---|---|---|---|---|
 | [M-02](#m-02--a-registry-password-was-outside-the-redactor) | Low | `muninn-core`, `muninn` | Registry passwords never reached the redactor, and the test written to prevent exactly that could not see them | **Fixed** here |
 | [M-03](#m-03--nothing-checked-that-the-published-bytes-were-the-built-bytes) | Low | `ci.yml` | The pipeline's central claim — scanned, tested and published are the same bytes — rested on the artefact store, with no checksum recorded or compared | **Fixed** here |
-| [M-04](#m-04--a-transitive-version-can-be-younger-than-the-cooldown-that-gated-its-parent) | Low | `dependabot.yml` | A transitive crate can be younger than the cooldown that gated the direct one | **Open**, and narrower than published — the finding as first written was wrong, see it |
+| [M-04](#m-04--a-transitive-version-can-be-younger-than-the-cooldown-that-gated-its-parent) | Low | `dependabot.yml` | A transitive crate can be younger than the cooldown that gated the direct one | **Closed** — published too wide, then too narrow; see it |
 | [M-05](#m-05--write-permissions-were-granted-to-a-whole-workflow) | Low | `dependabot-auto-merge.yml` | `contents: write` and `pull-requests: write` at workflow scope, inherited by any job added later | **Fixed** here |
 | [M-06](#m-06--the-push-credential-passed-through-an-external-processs-argv) | Low | `ci.yml` | The tag-push credential was handed to `git config` as an argument, in the step whose own comment rejects argv | **Fixed** here |
 
@@ -143,7 +143,7 @@ still assumed.
 
 #### M-04 — a transitive version can be younger than the cooldown that gated its parent
 
-**Severity:** Low · **Status:** Open — narrow, and named rather than closed
+**Severity:** Low · **Status:** Closed 2026-12-28 — demonstrated on #111, and every new lock entry is now checked
 
 **This finding was published wrong, and the original text is kept below.** It
 claimed that a version published an hour ago could reach `dev` and therefore the
@@ -194,6 +194,19 @@ purpose: its pull request waits three days from the commit and is checked again
 for advisories and yanked crates before it merges, so that path does have a wait
 over every entry. A transitive version that arrives behind a Dependabot bump
 still does not.
+
+**Closed, 2026-12-28: the mechanism was real, and wider than described.** On #111
+Dependabot's cooldown picked `thiserror` 2.0.24, and the lockfile got 2.0.27, nine
+hours old, with `thiserror-impl` and a `syn` twelve hours old behind it. It merged
+unattended. So the wait did not cover the *direct* crate either: Dependabot runs
+`cargo update -p`, which takes the newest version the manifest allows
+(dependabot-core#16428). Nothing points to a problem in those releases.
+
+The merge-time check that was written and discarded exists now.
+`dependabot-auto-merge.yml` looks up every version a pull request adds to
+`Cargo.lock` and queues it only if all are at least 48 hours old. The weekly
+lockfile update has Cargo apply the same age. What a wait cannot do stays as
+stated above.
 
 <details>
 <summary>What this finding said when it was published, 2026-08-12</summary>

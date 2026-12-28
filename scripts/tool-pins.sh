@@ -34,7 +34,7 @@
 set -euo pipefail
 
 file=${TOOL_PINS_FILE:-$(cd "$(dirname "$0")/.." && pwd)/.github/tool-pins.env}
-cooldown=${PIN_COOLDOWN_DAYS:-7}
+cooldown=${PIN_COOLDOWN_DAYS:-2}
 
 semver='[0-9]+\.[0-9]+\.[0-9]+'
 digest='sha256:[0-9a-f]{64}'

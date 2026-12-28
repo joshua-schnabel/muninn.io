@@ -12,11 +12,11 @@ The pipeline's rationale and the repository settings it needs are
 | `ci.yml` | every PR · push to `dev`/`main` · manual | Quality gates, build-once image, publish to Docker Hub + ghcr, provenance, release tag |
 | `security.yml` | every PR · every push | ShellCheck, actionlint, Semgrep SAST |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
-| `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps, third-party actions excepted |
-| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
+| `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps; assign the rest to the maintainer |
+| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for; look again at a crate update that was too young |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
 | `release-dispatch.yml` | manual, owner-only · Fridays | One-click release: pick patch/minor/major; automatic patch when only dependencies moved |
-| `lockfile-maintenance.yml` | Mondays · daily · manual | A full `cargo update` as one PR, auto-merged after a three-day wait and a recheck |
+| `lockfile-maintenance.yml` | Mondays · manual | A full `cargo update` to releases at least 48 hours old, as one auto-merging PR |
 | `tool-pins.yml` | Wednesdays · manual | A PR that moves the tool pins Dependabot cannot see |
 | `advisories.yml` | daily · manual | `cargo deny check advisories` against `dev` and `main` |
 | `image-scan.yml` | daily · manual | Trivy against the published `:latest` and `:dev` |
@@ -199,8 +199,10 @@ naming rule would delete them on sight. `maintenance/**` belongs to
 ## `dependabot-auto-merge.yml` — Dependabot policy
 
 **Runs on** `pull_request`, but acts only when the author is `dependabot[bot]`.
-Two things in one job on purpose: they act on the same event and the second
-depends on what the first did, so separate workflows would race.
+Three things in one job on purpose: they act on the same event and each depends
+on what the one before did, so separate workflows would race. Only the newest run
+of a PR counts, and its first step takes back an auto-merge enabled for an earlier
+commit.
 
 ### 1. Retarget a security update onto `dev`
 
@@ -232,9 +234,13 @@ Dependabot alerts — so the step always skipped.
 
 - **Patch and minor** get `gh pr merge --auto --squash`; the merge completes once
   the required checks are green.
-- **Major** bumps are left for review. Because Dependabot groups per ecosystem, a
-  group containing a major waits as a whole — you review exactly when a breaking
-  bump is present.
+- **Crates** also have to be at least 48 hours old, every one the PR adds to
+  `Cargo.lock`, by the date in the crates.io index. Dependabot's cooldown covers
+  only the version it picks, not the one Cargo then locks
+  (dependabot-core#16428). A PR that is too young is looked at again 48 hours
+  later, through `dev-catchup.yml`.
+- **Major** bumps are left for review. Each gets a PR of its own, so it does not
+  hold back the patch and minor updates of its ecosystem.
 - **Third-party GitHub Actions** are never queued, whatever their semver step.
   An action runs inside the jobs that hold credentials, and pinning by SHA does
   not help against a malicious new release whose SHA Dependabot proposes itself.
@@ -249,6 +255,13 @@ Dependabot alerts — so the step always skipped.
   guard is `base.ref == 'dev'`, which the event payload still reports as `main`
   at that point; the run that follows the recreate picks it up normally. Seeing
   the rebuilt diff before it merges is the point.
+
+### 3. Assign what is left
+
+A PR that was not queued is assigned to you, with a comment that says why: a
+third-party action, a major, a security update younger than 48 hours, or a run
+that failed. GitHub notifies an assignee, by mail if your notification settings
+say so. A routine crate bump that is only too young is not assigned.
 
 **Gotchas**
 
@@ -364,9 +377,9 @@ Dependabot proposes direct dependencies only. On Mondays this runs a full
 from `maintenance/lockfile`. The PR lists every crate the floor held back, because
 [`AGENTS.md`](../AGENTS.md) §7 says to raise the floor rather than keep such a crate.
 
-A daily run looks at the open PR. Once its commit is three days old, the lockfile
-is checked again for new advisories and yanked crates, and only then is auto-merge
-enabled. A rebuild on Monday disables auto-merge and starts the wait again.
+Cargo itself passes over releases younger than 48 hours, so the PR does not wait:
+auto-merge is on as soon as it is open. `scripts/update-lockfile.sh` leaves out a
+locked crate that is younger than that, because Cargo would downgrade it.
 
 - The job that resolves has no key, and the job that holds the key checks nothing
   out and runs no third-party action.
@@ -375,8 +388,8 @@ enabled. A rebuild on Monday disables auto-merge and starts the wait again.
 ### `tool-pins.yml` — the versions in `.github/tool-pins.env`
 
 On Wednesdays it looks for new releases of cargo-llvm-cov, actionlint and Semgrep,
-takes one once it has been out for a week, and opens a PR from
-`maintenance/tool-pins`. It is **never merged automatically**: these tools run in
+takes one once it has been out for 48 hours, and opens a PR from
+`maintenance/tool-pins`, assigned to you. It is **never merged automatically**: these tools run in
 CI as third-party code.
 
 ### `advisories.yml` — findings against a tree nobody touched
