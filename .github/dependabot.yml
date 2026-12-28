@@ -61,7 +61,7 @@ version: 2
 #   - The Semgrep and actionlint images and the cargo-llvm-cov version.
 #     Dependabot reads neither a `docker run` reference (dependabot-core#5819)
 #     nor a `cargo install --version`. They are pinned in .github/tool-pins.env
-#     and moved by hand for now.
+#     and moved by tool-pins.yml.
 #   - The InfluxDB and Prometheus images in docker-compose.integration.yml.
 #     They are test scaffolding, not shipped, and a silent bump there would
 #     change what the stack test means without anyone deciding to.

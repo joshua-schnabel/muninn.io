@@ -1,0 +1,138 @@
+name: Advisories
+
+# A daily `cargo deny check advisories` against `dev` and `main`, whether or not
+# anything was pushed.
+#
+# ci.yml's supply-chain job runs only on a push or a pull request, and an
+# advisory is published against a lockfile that has not changed — it becomes
+# true about a tree nobody touched. Here, `dev` last ran on 2026-08-12, and the
+# first advisory against it surfaced on 2026-10-19, when a Dependabot PR happened
+# to run the gate. By then every pull request was red on a lockfile none of them
+# had caused.
+#
+# Both branches, because they answer different questions: `main` is what the
+# published image was built from, `dev` is what the next release will ship. An
+# advisory against `main` alone is a reason to release; one against `dev` is a
+# reason to fix before releasing.
+#
+# Advisories only. Licences, bans and sources change only when the lockfile
+# does, and ci.yml checks those then. An advisory is the one verdict that changes
+# about an unchanged tree.
+#
+# Three platform behaviours, each of which looks like a bug when met cold:
+#   - `schedule` runs the workflow file from the DEFAULT branch, `main`. A change
+#     to this file takes effect once it has been released, and `ref:` below is
+#     the only reason the job looks at `dev` at all.
+#   - In a public repository GitHub disables scheduled workflows after 60 days
+#     without repository activity — the very kind of quiet spell this exists
+#     for. If it stops running, re-enable it on the Actions tab.
+#   - A failed scheduled run notifies the user who last changed the `cron` line,
+#     not whoever is watching the repository.
+on:
+  schedule:
+    - cron: "17 5 * * *"   # daily, off the hour so it does not queue behind everyone else's
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: Advisories · ${{ matrix.ref }}
+    runs-on: ubuntu-latest
+    # cargo-deny is compiled every run (no cache here), and
+    # cargo-deny-retry.sh may take three attempts of two minutes.
+    timeout-minutes: 25
+    strategy:
+      # One branch's result says nothing about the other's.
+      fail-fast: false
+      matrix:
+        ref: [dev, main]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: stable
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+      # Through the retry wrapper: the advisory-database fetch at the start of
+      # the check has hung twice; see the script's header.
+      - name: cargo deny check advisories
+        run: bash scripts/cargo-deny-retry.sh check advisories
+      # A red run used to say only *what* matched. This turns it into the steps
+      # to take, on the run's summary page, so the morning a run fails does not
+      # start with rereading deny.toml and releasing.md.
+      #
+      # The JSON run repeats the check rather than replacing the step above,
+      # which keeps the human-readable log as it was; the advisory database is
+      # already fetched, so it costs seconds. Advisory titles are third-party
+      # text: they go into the summary file only, never to stdout, where a line
+      # starting with `::` would be read as a workflow command.
+      - name: What to do
+        if: failure()
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          cargo deny --format json check advisories 2> "$RUNNER_TEMP/deny.json" >/dev/null || true
+          jq -c 'select(.type == "diagnostic" and .fields.severity == "error" and .fields.advisory != null)
+                 | .fields as $f
+                 | { id: $f.advisory.id,
+                     crate: $f.graphs[0].Krate.name,
+                     version: $f.graphs[0].Krate.version,
+                     kind: $f.code,
+                     title: ($f.advisory.title | gsub("[|\r\n]"; " ")),
+                     fix: ([$f.notes[] | select(startswith("Solution: ")) | ltrimstr("Solution: ")][0] // "unknown") }' \
+            "$RUNNER_TEMP/deny.json" > "$RUNNER_TEMP/findings.jsonl"
+          if [ ! -s "$RUNNER_TEMP/findings.jsonl" ]; then
+            echo "::error title=Advisories · ${REF}::the check failed but reported no advisory — read the log of the step above"
+            exit 0
+          fi
+          COUNT=$(wc -l < "$RUNNER_TEMP/findings.jsonl")
+          FLOOR=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
+          # Crates with an upgrade path, deduplicated: one `-p` per crate.
+          UPDATABLE=$(jq -r 'select(.fix | startswith("Upgrade")) | .crate' "$RUNNER_TEMP/findings.jsonl" | sort -u | sed 's/^/-p /' | tr '\n' ' ')
+          STUCK=$(jq -r 'select(.fix | startswith("Upgrade") | not) | .crate' "$RUNNER_TEMP/findings.jsonl" | sort -u | tr '\n' ' ')
+          {
+            echo "## ${COUNT} RustSec advisor$([ "$COUNT" -eq 1 ] && echo y || echo ies) against \`${REF}\`"
+            echo
+            echo "| Advisory | Crate | Kind | Title | Fix |"
+            echo "|---|---|---|---|---|"
+            jq -r '"| [\(.id)](https://rustsec.org/advisories/\(.id)) | `\(.crate)` \(.version) | \(.kind) | \(.title) | \(.fix) |"' "$RUNNER_TEMP/findings.jsonl"
+            echo
+            echo "### What to do"
+            echo
+            if [ "$REF" = "main" ]; then
+              echo "\`main\` is what the **published image** was built from, so users are running these versions."
+              echo
+              echo "1. Fix on \`dev\` first, if today's \`dev\` job is red too — the steps are in its summary. If \`dev\` is green, the fix is already there."
+              echo "2. Cut a patch release from \`dev\`: [\`docs/releasing.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/releasing.md). Never a PR straight into \`main\`."
+            else
+              echo "\`dev\` is what the next release ships. Fix it before releasing:"
+              echo
+              echo '```bash'
+              echo "git fetch origin && git switch -c fix/advisories-$(date +%F) origin/dev"
+              if [ -n "$UPDATABLE" ]; then
+                echo "# fallback: never lift a crate above rust-version (${FLOOR}) — see AGENTS.md §7"
+                echo "CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update ${UPDATABLE% }"
+              fi
+              echo "cargo deny check"
+              echo "cargo +${FLOOR} check --workspace --all-targets --locked"
+              echo "cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated"
+              echo "cargo test --workspace --locked"
+              echo '```'
+              echo
+              echo "Then open the PR into \`dev\`, and once it is merged, check whether \`main\` needs a patch release."
+            fi
+            if [ -n "$STUCK" ]; then
+              echo
+              echo "**No patched release for:** \`${STUCK% }\`. \`cargo update\` cannot clear these. Either replace the crate, or suppress the advisory in \`deny.toml\` — with a reachability argument and an \`expires\` date, under the rules at the top of that file."
+            fi
+            if [ "$REF" != "main" ] && [ -n "$UPDATABLE" ]; then
+              echo
+              echo "If \`cargo update\` leaves a crate where it was, the fixed release needs a newer Rust than the floor: raise \`rust-version\` rather than accept the old crate (\`AGENTS.md\` §7)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=Advisories · ${REF}::${COUNT} RustSec advisories — the run summary says what to do"

@@ -1,0 +1,81 @@
+name: Image scan
+
+# A daily Trivy scan of the images users actually pull, `:latest` and `:dev`,
+# whether or not anything was pushed.
+#
+# ci.yml scans an image once, when it is built. A CVE published afterwards
+# against the debian-slim runtime or the bundled Telegraf — or a fix Debian ships for one, which turns an
+# unfixable finding into a fixable one — goes unseen until the next push or
+# pull request happens to scan again. advisories.yml does this for the Rust
+# tree; this does it for the image.
+#
+# Same verdict as ci.yml's blocking pass: fixable CRITICAL/HIGH, read with the
+# `.trivyignore.yaml` of the branch the image was built from. A red run is what
+# watchdog.yml reports; nothing here opens an issue itself, and nothing here
+# names a finding anywhere but in the run log.
+#
+# Read from ghcr.io, the mirror, which serves the images anonymously and has no
+# Docker Hub pull limit. Scheduled workflows run from `main`, so a change here
+# takes effect once it has been released.
+on:
+  schedule:
+    - cron: "47 5 * * *"   # daily, after advisories.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Image scan · ${{ matrix.tag }} ${{ matrix.platform }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+        tag: [latest, dev]
+        include:
+          - tag: latest
+            ref: main
+          - tag: dev
+            ref: dev
+    steps:
+      # Only for .trivyignore.yaml; nothing from the checkout runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+
+      # A failure here is either a finding or a failed vulnerability-DB
+      # download; ci.yml's `scan` explains why the second deserves one retry
+      # with ghcr.io first. A finding simply fails twice.
+      - name: Trivy - fixable CRITICAL/HIGH
+        id: first
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: ${{ matrix.platform }}
+        with:
+          scan-type: image
+          image-ref: ghcr.io/${{ github.repository_owner }}/muninn.io:${{ matrix.tag }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+
+      - name: Trivy - fixable CRITICAL/HIGH, retried from ghcr.io
+        if: steps.first.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: ${{ matrix.platform }}
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2
+        with:
+          scan-type: image
+          image-ref: ghcr.io/${{ github.repository_owner }}/muninn.io:${{ matrix.tag }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"

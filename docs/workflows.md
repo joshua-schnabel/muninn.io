@@ -16,6 +16,11 @@ The pipeline's rationale and the repository settings it needs are
 | `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
 | `release-dispatch.yml` | manual, owner-only · Fridays | One-click release: pick patch/minor/major; automatic patch when only dependencies moved |
+| `lockfile-maintenance.yml` | Mondays · daily · manual | A full `cargo update` as one PR, auto-merged after a three-day wait and a recheck |
+| `tool-pins.yml` | Wednesdays · manual | A PR that moves the tool pins Dependabot cannot see |
+| `advisories.yml` | daily · manual | `cargo deny check advisories` against `dev` and `main` |
+| `image-scan.yml` | daily · manual | Trivy against the published `:latest` and `:dev` |
+| `watchdog.yml` | daily · manual | One issue that lists everything needing the maintainer |
 
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
 each for cargo and docker, two for github-actions (GitHub's own actions, and
@@ -178,8 +183,8 @@ that is the whole workflow. The local branch is untouched, so nothing is lost �
 but the push is undone.
 
 The ignored prefixes belong to something that manages its own branches, and the
-naming rule would delete them on sight. `maintenance/**` is reserved for the
-lockfile and tool-pin updates that are still to come.
+naming rule would delete them on sight. `maintenance/**` belongs to
+`lockfile-maintenance.yml` and `tool-pins.yml`.
 
 **Gotchas**
 
@@ -338,6 +343,65 @@ scheduled run releases a patch only if
 
 It is an entry point, not a second release path: it produces the same PR the
 manual flow does, and every gate still runs on it.
+
+## The scheduled workflows
+
+Five workflows keep the project current and say when something is wrong without
+anybody pushing. What they have in common:
+
+- **A schedule runs the default branch's copy.** A change to one of them does
+  nothing until a release has carried it to `main`. Start it by hand there
+  (`workflow_dispatch`) to try it.
+- **None is a required check, and none may become one.** They can turn red
+  without a commit, which would block every pull request.
+- **GitHub disables schedules** in a public repository after 60 days without
+  activity. The watchdog reports that, unless it is the one that was disabled.
+
+### `lockfile-maintenance.yml` — the crates Dependabot cannot reach
+
+Dependabot proposes direct dependencies only. On Mondays this runs a full
+`cargo update` on `dev`, held to `rust-version`, and opens or refreshes one PR
+from `maintenance/lockfile`. The PR lists every crate the floor held back, because
+[`AGENTS.md`](../AGENTS.md) §7 says to raise the floor rather than keep such a crate.
+
+A daily run looks at the open PR. Once its commit is three days old, the lockfile
+is checked again for new advisories and yanked crates, and only then is auto-merge
+enabled. A rebuild on Monday disables auto-merge and starts the wait again.
+
+- The job that resolves has no key, and the job that holds the key checks nothing
+  out and runs no third-party action.
+- The branch is moved by force. A commit pushed to it by hand is lost.
+
+### `tool-pins.yml` — the versions in `.github/tool-pins.env`
+
+On Wednesdays it looks for new releases of cargo-llvm-cov, actionlint and Semgrep,
+takes one once it has been out for a week, and opens a PR from
+`maintenance/tool-pins`. It is **never merged automatically**: these tools run in
+CI as third-party code.
+
+### `advisories.yml` — findings against a tree nobody touched
+
+An advisory becomes true about a lockfile that has not changed, so the gate in
+`ci.yml` cannot report it. This checks `dev` (what the next release ships) and
+`main` (what users run) every day. A red run's summary lists the steps to take.
+
+### `image-scan.yml` — the same for the published images
+
+Trivy on `:latest` and `:dev`, both platforms, read from ghcr, with the blocking
+scan's rules and the `.trivyignore.yaml` of the branch each image came from.
+
+### `watchdog.yml` — one issue instead of a mail per failure
+
+`scripts/watchdog.sh` collects what needs you into one issue labelled `watchdog`:
+updated in place, commented on when something new appears, closed when all is clear.
+It reports update PRs open for more than ten days, stuck release PRs, red runs on
+`dev` and `main`, failed scheduled and release runs, disabled schedules, and
+suppressions that expire within 21 days.
+
+- It names runs and pull requests, never a vulnerability: the repository is public.
+- It fails closed. An API error fails the run, and a failed run says so in the issue.
+- `bash scripts/watchdog.sh --dry-run` prints the issue and changes nothing. It
+  needs `GH_REPO`, `gh`, `jq` and GNU `date`.
 
 ## Related
 
