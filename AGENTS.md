@@ -129,7 +129,7 @@ The design package's own verification, which CI does not yet run:
 
 ```bash
 # the reference TOML must be accepted by the pinned Telegraf
-docker run --rm -v "$PWD/docs/reference:/ref:ro" telegraf:1.39.2 \
+docker run --rm -v "$PWD/docs/reference:/ref:ro" telegraf:1.41.0 \
   telegraf config check --strict-env-handling --config /ref/telegraf.reference.conf
 ```
 

@@ -4,9 +4,9 @@
 //! default. That is deliberate: the generated file is what an operator reads
 //! when a metric is missing, and "not mentioned" versus "explicitly off" is a
 //! distinction they should not have to look up. It also pins behaviour across
-//! Telegraf releases — `skip_processors_after_aggregators` changes its default
-//! in 1.40, and a config that states its choice does not change meaning when
-//! that lands.
+//! Telegraf releases — `skip_processors_after_aggregators` changed its default
+//! in 1.41, and a config that states its choice did not change meaning when that
+//! landed.
 
 use muninn_telegraf::TelegrafConfig;
 

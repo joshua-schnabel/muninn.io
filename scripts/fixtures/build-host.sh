@@ -90,7 +90,7 @@ apt-get -s dist-upgrade -o APT::Get::Show-Versions=false > /export/ground-truth.
   echo \"security=\$(awk '/^Inst /{print \$2}' /export/ground-truth.txt | sort -u | sh /export/security-count.sh)\"
   echo \"security_printed_origin=\$(grep '^Inst ' /export/ground-truth.txt | grep -c -- '-[Ss]ecurity' || echo 0)\"
 } > /export/meta.txt
-" >/dev/null 2>&1
+" >/dev/null
 
 # Not left in the fixture: it is a build tool, not part of the exported host.
 rm -f "$OUTDIR/security-count.sh"

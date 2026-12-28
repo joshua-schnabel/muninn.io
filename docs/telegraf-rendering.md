@@ -131,7 +131,7 @@ plausible one. It is now regenerated from the renderer itself and re-verified:
 
 ```bash
 muninn --config config/muninn.example.yaml render-config > docs/reference/telegraf.reference.conf
-docker run --rm -v "$PWD/docs/reference:/ref:ro" telegraf:1.39.2 \
+docker run --rm -v "$PWD/docs/reference:/ref:ro" telegraf:1.41.0 \
   telegraf config check --strict-env-handling --config /ref/telegraf.reference.conf
 ```
 

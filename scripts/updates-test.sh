@@ -67,8 +67,18 @@ fixture() { # image  name  state  → prints the fixture directory
     local dir="$WORK/$2"
     if [ ! -f "$dir/meta.txt" ]; then
         echo "  ${DIM}building fixture $2 ($1, $3)...${NC}" >&2
-        bash "$ROOT/scripts/fixtures/build-host.sh" "$1" "$dir" "$3" >/dev/null 2>&1 \
-            || { echo "  ${RED}fixture build failed: $2${NC}" >&2; return 1; }
+        # Pulls an image and runs apt, so a registry or mirror hiccup lands here.
+        # One of those cost PR #102 a whole pipeline run, and the log did not say
+        # why, because the output was thrown away. Two more attempts, and the
+        # reason is printed each time.
+        local attempt log="$dir.build.log"
+        for attempt in 1 2 3; do
+            bash "$ROOT/scripts/fixtures/build-host.sh" "$1" "$dir" "$3" >"$log" 2>&1 && break
+            echo "  ${RED}fixture build failed: $2 (attempt $attempt of 3)${NC}" >&2
+            tail -n 5 "$log" | sed 's/^/    /' >&2
+            [ "$attempt" -lt 3 ] || return 1
+            sleep $((attempt * 5))
+        done
     fi
     echo "$dir"
 }
