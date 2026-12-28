@@ -74,6 +74,8 @@ Stops, not preferences. Ask first, every time:
 5. **Never accept a snapshot without reading the diff.** `cargo insta accept` on
    an unread diff turns the test suite into a record of whatever the code happens
    to do. Use `cargo snap-review`.
+6. **Never hand-push a `v*` tag.** The release tag is the pipeline's output: it is
+   created after every gate has passed, and `release.yml` starts from it.
 
 Everything else — editing code and docs, opening PRs, running the gates — is fair
 game.
@@ -113,7 +115,7 @@ suites and the fixture builders they use), `deny.toml`, `.cargo/config.toml`.
 
 ```bash
 cargo fmt --all -- --check                                # format
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 cargo test --workspace --locked
 cargo deny check                                          # advisories, licences, bans, sources
 cargo llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 80
@@ -127,7 +129,7 @@ The design package's own verification, which CI does not yet run:
 
 ```bash
 # the reference TOML must be accepted by the pinned Telegraf
-docker run --rm -v "$PWD/docs/reference:/ref:ro" telegraf:1.39.2 \
+docker run --rm -v "$PWD/docs/reference:/ref:ro" telegraf:1.41.0 \
   telegraf config check --strict-env-handling --config /ref/telegraf.reference.conf
 ```
 
@@ -240,8 +242,10 @@ response, and a hand-written fake agrees with whoever wrote it. Only
 ## 8. Git & PR workflow
 
 - Branch off `dev` with a valid prefix: `feature/` · `fix/` · `chore/` · `docs/`
-  · `test/`. Pushing such a branch makes `auto-pr.yml` open a draft PR into
-  `dev`; a branch that does not match the prefix is **auto-deleted**.
+  · `test/`. A branch that does not match the prefix is **auto-deleted** by
+  `auto-pr.yml`.
+- **Open the pull request yourself** — `gh pr create --base dev`. No workflow
+  opens one for you.
 - Flow: `feature/* → dev` (squash) → `main` (merge commit). No direct pushes
   (§3).
 - **Conventional Commits:** `feat · fix · chore · docs · test · refactor · perf ·
@@ -274,6 +278,8 @@ explicitly and flagged in the PR.
 - **Supply chain:** Telegraf pinned by checksum
   ([ADR-0011](docs/adr/0011-telegraf-pinning.md)), `Cargo.lock` committed,
   cargo-deny gating advisories and licences, OpenSSL banned outright.
+  `advisories.yml` and `image-scan.yml` repeat the checks daily, because a finding
+  needs no commit to become true.
 - **A failed check never reports a healthy value.** This is the project's
   sharpest rule: `0 updates` when the check failed is worse than no metric at
   all, because an alert rule cannot tell them apart afterwards.

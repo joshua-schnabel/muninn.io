@@ -3,7 +3,7 @@
 //! muninn generates configuration against a specific plugin surface. Option
 //! names, defaults and semantics move between minor releases —
 //! `inputs.system.include` is recent, and `skip_processors_after_aggregators`
-//! changes its default in 1.40 — so running a configuration generated for one
+//! changed its default in 1.41 — so running a configuration generated for one
 //! version against another is not a supported combination. It would usually
 //! work, which is the problem: the failure mode is a silently different meaning
 //! rather than an error.
@@ -21,7 +21,7 @@ use muninn_core::error::{MuninnError, Result};
 /// Set at build time from the workspace; the Dockerfile installs the matching
 /// binary and verifies its checksum. Keep the two in step — that is the whole
 /// point of pinning.
-pub const EXPECTED_VERSION: &str = "1.39.2";
+pub const EXPECTED_VERSION: &str = "1.41.0";
 
 /// Where the binary lives in muninn's image.
 pub const DEFAULT_BINARY: &str = "/usr/local/bin/telegraf";

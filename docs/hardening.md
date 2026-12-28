@@ -37,7 +37,8 @@ than raising the baseline for everyone.
   A mismatch fails the build. [ADR-0011](adr/0011-telegraf-pinning.md)
 - Only the Telegraf **binary** is taken, not the upstream image's entrypoint
   scripts, default configuration or user setup — muninn manages all of that.
-- **SBOM generated** per release; **Trivy** blocks on fixable CRITICAL/HIGH.
+- **SBOM generated** per release; **Trivy** blocks a release on
+  fixable CRITICAL/HIGH, and a change into `dev` on those it introduces.
 
 ### The base image is debian-slim, and what that costs
 
@@ -69,40 +70,24 @@ convenience.
 
 ### The suppressed findings, and why
 
-The blocking Trivy gate reads `.trivyignore.yaml`. Every entry there is a **Go
-module vendored into the Telegraf binary** rather than one of muninn's own
-dependencies — `cargo deny` covers those and is clean. As of 2026-08-06:
+The blocking Trivy gate reads `.trivyignore.yaml`, and **the file is empty**.
+Until 2026-12-28 it held six entries, five for rclone and one for gRPC-Go, all in
+Go modules vendored into the Telegraf binary. They were deleted with the move to a
+Telegraf release that carries the fixes.
 
-| Finding | Severity |
-|---|---|
-| `CVE-2026-49980` — rclone RCE via `rcd --rc-serve` | CRITICAL |
-| `GHSA-hrxh-6v49-42gf` — gRPC-Go xDS RBAC / HTTP/2 | HIGH |
-| `CVE-2026-54572` — rclone symlink escape with `--links` | HIGH |
-| `CVE-2026-59733` — rclone `serve restic` authorization bypass | HIGH |
-| `CVE-2026-71309` — rclone `serve restic` root escape | HIGH |
-| `CVE-2026-71312` — rclone SFTP filename injection | HIGH |
+The file itself is the authority. If a finding is suppressed again, its entry
+there carries the reasoning, the upstream release that fixes it, and an expiry
+date. When that date passes, the finding blocks again, because a suppression with
+no expiry is a decision nobody revisits. Only the *blocking* scan reads the file —
+the full scan still reports everything to the Security tab.
 
-The file itself is the authority — it carries each entry's reasoning, the
-upstream release that fixes it, and an expiry date. Read it there rather than
-from this table, which is a summary and will fall behind.
-
-All of them are *fixable* in the sense Trivy means — the upstream library has a
-fix — but no Telegraf release carries it, and muninn pins Telegraf by checksum
-([ADR-0011](adr/0011-telegraf-pinning.md)). There is no version to move to.
-
-The reason they are suppressed rather than merely deferred is the same for all of
-them, and it is stronger here than in most projects: **muninn generates the entire
-Telegraf configuration.** There are no free-form TOML blocks
+A finding in a module Telegraf vendors can only be fixed by a Telegraf release,
+because muninn pins Telegraf by checksum
+([ADR-0011](adr/0011-telegraf-pinning.md)). What makes a time-limited suppression
+defensible until then is that **muninn generates the entire Telegraf
+configuration.** There are no free-form TOML blocks
 ([ADR-0004](adr/0004-no-raw-toml.md)), so an operator cannot enable a plugin
-muninn does not model. The complete set muninn can ever emit is twelve plugins,
-and neither rclone nor gRPC is among them — rclone's remote-control daemon is
-never started, and the only listener the generated config opens is
-`outputs.prometheus_client`, which is `net/http`.
-
-Each entry carries `expired_at: 2026-11-03`. When that date passes the finding
-blocks again, because a suppression with no expiry is a decision nobody
-revisits. Only the *blocking* scan reads the file — the full scan still reports
-both to the Security tab, so nothing here is hidden from view.
+muninn does not model.
 
 Which is why the measures below are load-bearing rather than decoration. All of
 them were verified to work with the updates module's apt invocation — non-root,
@@ -270,12 +255,14 @@ it is true.
 ## Supply chain
 
 - `Cargo.lock` committed; dependencies resolved reproducibly.
-- **cargo-deny** gates advisories, licences, banned crates and registry sources.
+- **cargo-deny** gates advisories, licences, banned crates and registry sources;
+  advisories follow the same gate modes as Trivy below.
 - **OpenSSL is banned outright** and removed from the licence allow-list. muninn
   adds no TLS stack of its own, so an OpenSSL dependency appearing would be an
   accident worth failing the build over.
 - **Semgrep** (`p/rust`, `p/secrets`) on every push and PR; ERROR blocks.
-- **Trivy** on the built image; fixable CRITICAL/HIGH block.
+- **Trivy** on the built image; fixable CRITICAL/HIGH block, into `dev` only
+  those the change introduces ([gate modes](ci-cd.md#the-two-gate-modes)).
 - Telegraf pinned by checksum, verified at build time, and checked again at
   startup against the runtime binary's reported version.
 - GitHub Actions pinned by commit SHA; least-privilege `permissions:` per job.

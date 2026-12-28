@@ -194,7 +194,7 @@ To report a vulnerability: [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ```bash
 cargo t-all         # every test in the workspace
-cargo lint          # clippy --all-targets --all-features -- -D warnings
+cargo lint          # clippy --all-targets --all-features -- -D warnings -W deprecated
 cargo fmt-check     # formatting, as CI checks it
 cargo audit-all     # cargo-deny: advisories, licences, bans, sources
 cargo cov-ci        # coverage gate, >= 80 % workspace lines

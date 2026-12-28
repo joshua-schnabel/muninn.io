@@ -37,7 +37,38 @@
       "Bash(gh pr checks:*)",
       "Bash(gh release view:*)",
       "Bash(shellcheck:*)",
-      "Bash(actionlint:*)"
+      "Bash(actionlint:*)",
+      "Bash(gh run watch *)",
+      "Bash(gh secret list *)"
+    ],
+    "deny": [
+      "Bash(gh pr merge *)",
+      "Bash(gh pr review *)",
+      "Bash(gh secret set *)",
+      "Bash(gh secret delete *)",
+      "Bash(git push --force*)",
+      "Bash(git push -f *)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "PowerShell(gh pr merge *)",
+      "PowerShell(gh pr review *)",
+      "PowerShell(gh secret set *)",
+      "PowerShell(gh secret delete *)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f *)",
+      "PowerShell(git push * --force*)",
+      "PowerShell(git push * -f*)"
     ]
+  },
+  "extraKnownMarketplaces": {
+    "pipeline-template": {
+      "source": {
+        "source": "github",
+        "repo": "joshua-schnabel/pipeline-template"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "pipeline@pipeline-template": true
   }
 }

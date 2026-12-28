@@ -7,7 +7,7 @@
 //!
 //! # Why muninn runs itself
 //!
-//! Telegraf has no package input plugin — all 249 of version 1.39.2 were checked
+//! Telegraf has no package input plugin — all 249 of version 1.41.0 were checked
 //! during the WP1 spike — so the result has to arrive through `inputs.exec` as
 //! influx line protocol. What produces that line was the one question the spike
 //! left open: a shell helper, or muninn itself. It is muninn itself, and

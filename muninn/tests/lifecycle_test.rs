@@ -12,7 +12,7 @@
 //!
 //! # Requires a real Telegraf
 //!
-//! Set `MUNINN_TELEGRAF_BIN` to a Telegraf 1.39.2 binary. Without it the tests
+//! Set `MUNINN_TELEGRAF_BIN` to a Telegraf 1.41.0 binary. Without it the tests
 //! that need one skip loudly rather than passing vacuously — a skipped test that
 //! reports success is worse than no test.
 //!
@@ -39,7 +39,7 @@ macro_rules! require_telegraf {
             Some(p) => p,
             None => {
                 eprintln!(
-                    "SKIP: no Telegraf binary. Set MUNINN_TELEGRAF_BIN to a 1.39.2 binary to run this test."
+                    "SKIP: no Telegraf binary. Set MUNINN_TELEGRAF_BIN to a 1.41.0 binary to run this test."
                 );
                 return;
             }
@@ -54,10 +54,14 @@ struct Fixture {
 
 /// A configuration that collects locally and writes nowhere over the network.
 ///
-/// Both listeners take a port the caller chooses, so tests running concurrently
-/// do not fight over them.
+/// The Prometheus port is the caller's, because the tests that scrape it have to
+/// know it. The health port is 0: no caller of this function connects to it, and
+/// a port from [`free_port`] is free only until something else takes it. muninn
+/// binds its health listener before it looks at Telegraf, so losing that race
+/// exits 12 in a test that expects 21. Tests that do connect to the health
+/// server use [`fixture_with_health`].
 fn fixture(port: u16, generated: &Path) -> Fixture {
-    fixture_with_health(port, free_port(), generated)
+    fixture_with_health(port, 0, generated)
 }
 
 fn fixture_with_health(port: u16, health_port: u16, generated: &Path) -> Fixture {
@@ -205,9 +209,9 @@ fn version_reports_both_the_pin_and_what_is_actually_present() {
     let text = String::from_utf8_lossy(&out.stdout);
 
     assert!(out.status.success(), "version failed: {text}");
-    assert!(text.contains("built for telegraf 1.39.2"), "got: {text}");
+    assert!(text.contains("built for telegraf 1.41.0"), "got: {text}");
     assert!(
-        text.contains("telegraf 1.39.2 at"),
+        text.contains("telegraf 1.41.0 at"),
         "should report the binary actually present: {text}"
     );
 }
@@ -612,7 +616,7 @@ fn the_health_endpoints_follow_the_real_lifecycle() {
     );
 
     assert!(
-        status_body.contains("\"telegraf_version\":\"1.39.2\""),
+        status_body.contains("\"telegraf_version\":\"1.41.0\""),
         "{status_body}"
     );
     assert!(

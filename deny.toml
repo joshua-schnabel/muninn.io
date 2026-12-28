@@ -9,9 +9,41 @@
 
 # ── Advisories (RustSec vulnerability database) ──────────────────────────────
 [advisories]
-# Advisory IDs to ignore, e.g. an accepted risk or a false positive.
-# Every entry needs a comment saying why, and a date to revisit.
-ignore = []
+# Suppressions for the blocking `cargo deny check` in
+# .github/workflows/ci.yml. Same rules as .trivyignore.yaml, for the same
+# reason — a suppression argued for after the fact tends to be argued for
+# loosely:
+#
+#   1. Every entry says why the vulnerable code cannot be reached in this
+#      project's deployment, not merely that no fix exists. "Upstream has not fixed it"
+#      alone is not a reason to ship it silently.
+#   2. Every entry carries `expires <YYYY-MM-DD>` in its reason. The
+#      "Check suppression expiries" step in ci.yml fails the job once the date
+#      has passed, so the finding blocks again. cargo-deny accepts only `id`
+#      and `reason` on an ignore entry (checked 2026-10-29), which is why the
+#      date lives in the reason and is enforced next to it rather than by
+#      cargo-deny itself. If a later release grows a native expiry, move to it.
+#   3. Delete the entry the moment it is no longer needed.
+#
+# cargo-deny prints the reason on every run, so the argument and the date are in
+# front of whoever reads a green gate, not only in this file.
+# Shape of an entry — the comment above it carries the full argument:
+#   { id = "RUSTSEC-YYYY-NNNN", reason = "expires YYYY-MM-DD — <why it cannot be reached>" },
+ignore = [
+    # Two crates nobody maintains any more. Neither advisory reports a
+    # vulnerability and neither has a version to move to, so both are accepted
+    # for three months rather than replaced in a hurry; the maintainer agreed to
+    # that on 2026-12-28. At the expiry the question is whether to replace them,
+    # not whether to move the date.
+    #
+    # The YAML parser under serde_yaml_ng. The only YAML muninn parses is its own
+    # configuration file, written by the operator and mounted read-only. No
+    # network input reaches the parser.
+    { id = "RUSTSEC-2024-0449", reason = "expires 2027-03-28 — unmaintained, no known vulnerability; unsafe-libyaml only parses the operator's own configuration file" },
+    # The duration parser under humantime-serde. Same single input: the `30s` and
+    # `5m` values in that file.
+    { id = "RUSTSEC-2026-0542", reason = "expires 2027-03-28 — unmaintained, no known vulnerability; humantime only parses durations from the operator's own configuration file" },
+]
 
 # ── Licences ─────────────────────────────────────────────────────────────────
 [licenses]
