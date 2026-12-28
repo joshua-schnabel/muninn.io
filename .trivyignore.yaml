@@ -23,9 +23,9 @@
 # — cpu, disk, diskio, docker, exec, mem, net, processes, swap, system,
 # influxdb_v2, prometheus_client.
 #
-# Empty since 2026-12-28. The six entries it held (five for rclone, one for
-# gRPC-Go) expired on 2026-11-03 and were deleted with the move to a Telegraf
-# release that carries every one of the fixes.
+# The six entries this file held before (five for rclone, one for gRPC-Go) were
+# deleted on 2026-12-28 with the move to a Telegraf release that carries the
+# fixes.
 #
 # Shape of an entry:
 #   - id: CVE-YYYY-NNNN
@@ -33,4 +33,22 @@
 #       what it is, which upstream release fixes it, why muninn cannot reach it
 #     expired_at: YYYY-MM-DD
 
-vulnerabilities: []
+vulnerabilities:
+  # Checked 2026-12-28 against the pinned linux/amd64 binary and the source of
+  # the same Telegraf tag; accepted by the maintainer the same day.
+  #
+  # The flaw exists twice: in Go's own net/http and in the module
+  # golang.org/x/net/idna. The binary is built with go1.27.5, whose net/http is
+  # fixed; what the scanner reports is the module. Of the plugins muninn renders,
+  # influxdb_v2 and docker send requests, both through net/http, to the URL and
+  # the endpoint the operator configured. None of the twelve imports
+  # golang.org/x/net itself; their dependencies were not traced exhaustively.
+  - id: CVE-2026-97044
+    statement: >-
+      Excessive CPU use when a long, invalid hostname is converted to ASCII
+      (golang.org/x/net/idna); no disclosure and no code execution. Fixed in
+      golang.org/x/net 0.64.0, which no Telegraf release carries yet. Outgoing
+      requests of the plugins muninn renders use Go's net/http, already fixed in
+      this binary, and their hosts come from the operator's own configuration.
+      Delete this entry with the next Telegraf release.
+    expired_at: 2027-01-31
