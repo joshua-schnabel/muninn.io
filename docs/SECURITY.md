@@ -83,7 +83,8 @@ crates, base images and GitHub's own actions auto-merge into `dev`** once the
 full pipeline is green
 (`.github/workflows/dependabot-auto-merge.yml`). A compromised upstream release
 that passes every gate would land without a human reading it. It is bounded by a
-48-hour minimum age for every release taken, by `cargo deny`'s advisory gate, and by the fact that `dev` is not `main` — but it is a real trade and it
+48-hour minimum age for every release taken except a fix for a critical
+vulnerability, by `cargo deny`'s advisory gate, and by the fact that `dev` is not `main` — but it is a real trade and it
 is a deliberate one. Major bumps always wait for a human, and so does every
 third-party action: it runs inside the jobs that hold the registry and release
 credentials, where a crate or a base image never does.

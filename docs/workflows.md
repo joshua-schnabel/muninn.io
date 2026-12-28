@@ -13,10 +13,12 @@ The pipeline's rationale and the repository settings it needs are
 | `security.yml` | every PR · every push | ShellCheck, actionlint, Semgrep SAST |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps; assign the rest to the maintainer |
-| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for; look again at a crate update that was too young |
+| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for; look again at a crate update that was too young; start `security-release.yml` |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
 | `release-dispatch.yml` | manual, owner-only · Fridays | One-click release: pick patch/minor/major; automatic patch when only dependencies moved |
 | `lockfile-maintenance.yml` | Mondays · manual | A full `cargo update` to releases at least 48 hours old, as one auto-merging PR |
+| `security-updates.yml` | every 12 hours · manual | An auto-merging PR that moves only what a known vulnerability affects |
+| `security-release.yml` | from `dev-catchup.yml` · every 12 hours · manual | A patch release as soon as `dev` fixes a vulnerability the published release has |
 | `tool-pins.yml` | Wednesdays · manual | A PR that moves the tool pins Dependabot cannot see |
 | `advisories.yml` | daily · manual | `cargo deny check advisories` against `dev` and `main` |
 | `image-scan.yml` | daily · manual | Trivy against the published `:latest` and `:dev` |
@@ -359,7 +361,7 @@ manual flow does, and every gate still runs on it.
 
 ## The scheduled workflows
 
-Five workflows keep the project current and say when something is wrong without
+These workflows keep the project current and say when something is wrong without
 anybody pushing. What they have in common:
 
 - **A schedule runs the default branch's copy.** A change to one of them does
@@ -385,6 +387,33 @@ locked crate that is younger than that, because Cargo would downgrade it.
   out and runs no third-party action.
 - The branch is moved by force. A commit pushed to it by hand is lost.
 
+### `security-updates.yml` — repairing what a scan reports
+
+Every 12 hours it checks `dev`: `Cargo.lock` against RustSec, the `:dev` image
+against Trivy's fixable critical and high findings. If a fixed release exists,
+`scripts/security-update.sh` moves the affected crates, or the base image to the
+rebuilt digest of the same tag, and nothing else. The PR comes from
+`maintenance/security` and merges by itself.
+
+- **A fix waits 48 hours, a critical one does not.** Critical is what Trivy or the
+  GitHub Advisory Database calls critical. An unknown severity counts as not
+  critical; a lookup that fails, fails the run.
+- **A fresh release is the second choice.** Also for a critical finding, a release
+  older than 48 hours is taken if it fixes it.
+- **What it cannot fix it leaves:** no release yet, one that needs a change in
+  `Cargo.toml` or a newer Rust, and anything inside Telegraf. The daily scans stay
+  red then, and the watchdog reports them.
+
+### `security-release.yml` — not waiting for Friday
+
+Compares the published release with `dev`. If `dev` no longer has a finding the
+release still has, it calls `release-dispatch.yml` for a patch release, with the
+same rules and gates as on Friday. `dev-catchup.yml` starts it within the hour
+once a `dev` commit with changed dependencies is green.
+
+**A feature on `dev` holds it.** The run then fails and the watchdog reports it:
+releasing is your decision.
+
 ### `tool-pins.yml` — the versions in `.github/tool-pins.env`
 
 On Wednesdays it looks for new releases of cargo-llvm-cov, actionlint and Semgrep,
@@ -407,7 +436,8 @@ scan's rules and the `.trivyignore.yaml` of the branch each image came from.
 
 `scripts/watchdog.sh` collects what needs you into one issue labelled `watchdog`:
 updated in place, commented on when something new appears, closed when all is clear.
-It reports update PRs open for more than ten days, stuck release PRs, red runs on
+It reports update PRs open for more than ten days, a security update open for more
+than one, stuck release PRs, red runs on
 `dev` and `main`, failed scheduled and release runs, disabled schedules, and
 suppressions that expire within 21 days.
 
