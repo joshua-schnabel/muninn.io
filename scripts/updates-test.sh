@@ -72,6 +72,7 @@ fixture() { # image  name  state  → prints the fixture directory
         # why, because the output was thrown away. Two more attempts, and the
         # reason is printed each time.
         local attempt log="$dir.build.log"
+        mkdir -p "$WORK"   # the log is opened before build-host.sh creates anything
         for attempt in 1 2 3; do
             bash "$ROOT/scripts/fixtures/build-host.sh" "$1" "$dir" "$3" >"$log" 2>&1 && break
             echo "  ${RED}fixture build failed: $2 (attempt $attempt of 3)${NC}" >&2
