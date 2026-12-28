@@ -10,6 +10,10 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+### Fixed
+
+- **The weekly lockfile pull request lists its changes again.** Colour codes in Cargo's output kept the list of updated crates, and of those held back by `rust-version`, empty.
+
 ## [1.1.0] - 2026-12-28
 
 ### Security

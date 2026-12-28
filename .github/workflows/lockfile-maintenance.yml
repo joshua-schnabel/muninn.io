@@ -116,6 +116,10 @@ jobs:
         shell: bash
         env:
           CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+          # rust-toolchain sets this to `always`. The PR body is built by matching
+          # the log's lines, and colour codes in them matched nothing: the first
+          # proposal listed neither what moved nor what the floor held back.
+          CARGO_TERM_COLOR: never
         # --verbose for the crates that did not move: without it Cargo reports
         # them as a count, and the ones the floor holds back stay invisible.
         run: cargo update --verbose 2>&1 | tee "$RUNNER_TEMP/update.log"
