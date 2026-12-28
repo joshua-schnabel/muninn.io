@@ -34,7 +34,7 @@ are exercised by the run that carries them.
 
 | | |
 |---|---|
-| **Reviewed** | all six workflows in `.github/workflows/` — **and not `.github/dependabot.yml`, which was the gap that produced M-04**; — trigger surface, `permissions` scope, which step can reach which secret, expression handling, action pinning, artefact flow, the auto-merge path; and on the code side `registry_auth` end to end, redactor coverage, and the credential-handling claims the workflows make about themselves |
+| **Reviewed** | all six workflows in `.github/workflows/` — **and not `.github/dependabot.yml`, which was the gap that produced M-04** — trigger surface, `permissions` scope, which step can reach which secret, expression handling, action pinning, artefact flow, the auto-merge path; and on the code side `registry_auth` end to end, redactor coverage, and the credential-handling claims the workflows make about themselves |
 | **Not reviewed** | Telegraf, the base image's packages, the six suppressed Trivy findings (all tracked in [`hardening.md`](hardening.md) with expiries), the renderer and the health listener — unchanged since the last pass and re-checked only where 1.0 touched them |
 | **Measured** | M-02 by a test that fails against the previous code; M-03 by the checksum it introduces; `auto-pr.yml`'s handling of a hostile branch name by pushing one; the rest reasoned from source |
 | **Not measured** | a real fork pull request attempting to read a secret. That needs a second account, and the finding below is reasoned from configuration and from GitHub's own rule rather than demonstrated. Stated here rather than left to be assumed |
@@ -186,6 +186,14 @@ for the overwhelming majority of cases, could not protect the runner the way the
 native one does, and cost a scheduled sweep, a label and a wider token scope for
 a residual this narrow. Naming the gap is worth more here than a second
 mechanism that has to be kept in step with the first.
+
+**Update, 2026-12-28.** Two things around this finding changed; the gap itself did
+not. Third-party actions are no longer merged unattended, whatever their version
+step. And `lockfile-maintenance.yml` now moves transitive crates every week, on
+purpose: its pull request waits three days from the commit and is checked again
+for advisories and yanked crates before it merges, so that path does have a wait
+over every entry. A transitive version that arrives behind a Dependabot bump
+still does not.
 
 <details>
 <summary>What this finding said when it was published, 2026-08-12</summary>
@@ -359,8 +367,8 @@ Decisions and known limits, not oversights.
 ### Recommendations
 
 1. **Read the configuration, not only the workflows, next time.** M-04 was
-   published claiming an exposure that `.github/dependabot.yml` had closed years
-   earlier. A pipeline's controls are not all in `.github/workflows/`, and a
+   published claiming an exposure that `.github/dependabot.yml` had closed nine
+   days earlier. A pipeline's controls are not all in `.github/workflows/`, and a
    review that treats a directory as the boundary will keep finding this.
 2. **Measure the fork case**, if a second account is ever convenient. Everything
    else in this pass is either measured or reasoned from code that cannot move
