@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 #
-# Decide whether `dev` gets an automatic patch release, and write its
+# Decide whether `dev` gets an automatic release, and write its
 # changelog entry if it does.
 #
 # Updates that reach `dev` reach nobody until a release ships them, and until
 # 2026-12 every release needed the maintainer. release-dispatch.yml's weekly
 # schedule calls this; a release happens only when all of these hold:
 #
-#   1. Since the newest `v*` tag, `Cargo.lock` or the `Dockerfile` changed —
+#   1. Since the newest `v*` tag, `Cargo.lock`, `binary-pins.env` or the
+#      `Dockerfile` changed —
 #      something users would actually receive.
 #   2. Nothing else that ships changed. An allowlist, not a denylist: besides
-#      `Cargo.lock`, only files that never reach the image or its behaviour —
+#      `Cargo.lock` and `binary-pins.env`, only files that never reach the image or its behaviour —
 #      the changelog, docs, Markdown, `.github/`, `.claude/`, `scripts/` — and
 #      in the Dockerfile only `FROM` lines. Source, any `Cargo.toml` (the MSRV
 #      floor included), `config/`, `.cargo/`, `deny.toml`, `.trivyignore.yaml`
@@ -24,7 +25,8 @@
 #
 # If they hold, a "Dependencies updated" entry listing what moved is added
 # under `## [Unreleased]` / `### Changed` in CHANGELOG.md, and `due=true` is
-# written to $GITHUB_OUTPUT. Otherwise the reason is printed and `due=false`.
+# written to $GITHUB_OUTPUT with `bump=patch`, or `bump=minor` if Telegraf moved.
+# Otherwise the reason is printed and `due=false`.
 # Not releasing is the normal outcome, not an error. If 2. is the reason,
 # `held=true` is written as well: security-release.yml reports that.
 #
@@ -49,9 +51,9 @@ last=${version:+v$version}
 echo "Comparing dev with $last."
 
 changed=$(git diff --no-renames --name-only "$last" HEAD)
-grep -qxE 'Cargo\.lock|Dockerfile' <<< "$changed" \
-  || skip "neither Cargo.lock nor the Dockerfile changed since $last"
-held=$(grep -vxE 'Cargo\.lock|Dockerfile|CHANGELOG\.md|[^/]*\.md|docs/.*|\.github/.*|\.claude/.*|scripts/.*' \
+grep -qxE 'Cargo\.lock|binary-pins\.env|Dockerfile' <<< "$changed" \
+  || skip "no dependency changed since $last"
+held=$(grep -vxE 'Cargo\.lock|binary-pins\.env|Dockerfile|CHANGELOG\.md|[^/]*\.md|docs/.*|\.github/.*|\.claude/.*|scripts/.*' \
          <<< "$changed" || true)
 if [ -n "$held" ]; then
   hold "these wait for the maintainer: $(tr '\n' ' ' <<< "$held")"
@@ -107,9 +109,22 @@ images=$(git diff --no-renames "$last" HEAD -- Dockerfile \
            | grep -E '^\+FROM ' \
            | awk '{for (i = 2; i <= NF; i++) if ($i !~ /^--/) {r=$i; break}
                    sub(/@sha256:.*/, "", r); print r}' \
-           | paste -sd ',' | sed 's/,/, /g' || true)
+           | sort -u | paste -sd ',' | sed 's/,/, /g' || true)
 
-entry="- **Dependencies updated.** An automatic patch release: since $last only dependencies or base images moved on \`dev\`, and every gate passed."
+telegraf_pin() { git show "$1:binary-pins.env" 2>/dev/null | sed -n 's/^TELEGRAF_VERSION=//p'; }
+telegraf_old=$(telegraf_pin "$last" || true)
+telegraf_new=$(telegraf_pin HEAD || true)
+telegraf=
+# A Telegraf update can change metrics, so it is a minor release
+# (docs/versioning.md); everything else here is a patch.
+bump="patch"
+if [ "$telegraf_old" != "$telegraf_new" ]; then
+  telegraf="${telegraf_old:-?} → $telegraf_new"
+  bump="minor"
+fi
+
+entry="- **Dependencies updated.** An automatic $bump release: since $last only dependencies or base images moved on \`dev\`, and every gate passed."
+[ -n "$telegraf" ] && entry+=" Telegraf: ${telegraf}; its [changelog](https://github.com/influxdata/telegraf/blob/master/CHANGELOG.md) lists changed metrics."
 [ -n "$crates" ] && entry+=" Crates: ${crates}."
 [ -n "$images" ] && entry+=" Base images rebuilt or bumped: \`${images}\`."
 
@@ -129,4 +144,4 @@ mv CHANGELOG.new CHANGELOG.md
 grep -qF -- "$entry" CHANGELOG.md || { echo "::error::the changelog entry was not written"; exit 1; }
 
 echo "Due: $entry"
-echo "due=true" >> "$out"
+{ echo "due=true"; echo "bump=$bump"; } >> "$out"

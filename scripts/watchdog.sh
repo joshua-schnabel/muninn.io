@@ -11,7 +11,7 @@
 # and closed when everything is clear.
 #
 # Checked, each a line in the issue:
-#   - an update PR (Dependabot, the lockfile, the tool pins) open longer
+#   - an update PR (Dependabot, the lockfile, the tool or binary pins) open longer
 #     than STALE_DAYS
 #   - a security update PR open longer than a day
 #   - the newest push or dispatch run of CI or Security on `dev` or `main` not
@@ -72,7 +72,7 @@ gh pr list --repo "$repo" --state open --limit 100 \
             elif .headRefName == "maintenance/security"
               then select(.createdAt < $fix) | "security\t\(.number)\t\(.createdAt[:10])"
             elif (.headRefName | startswith("dependabot/")) or .headRefName == "maintenance/lockfile"
-                 or .headRefName == "maintenance/tool-pins"
+                 or .headRefName == "maintenance/tool-pins" or .headRefName == "maintenance/binary-pins"
               then select(.createdAt < $stale) | "update\t\(.number)\t\(.createdAt[:10])"
             else empty end' \
   | while IFS=$'\t' read -r kind number since; do
@@ -123,7 +123,7 @@ done
 
 # Scheduled and release workflows: their newest run, whatever started it.
 for workflow in advisories.yml image-scan.yml lockfile-maintenance.yml tool-pins.yml dev-catchup.yml \
-                security-updates.yml security-release.yml release.yml release-dispatch.yml; do
+                binary-pins.yml security-updates.yml security-release.yml release.yml release-dispatch.yml; do
   newest "$workflow" 'true' \
     | while IFS=$'\t' read -r conclusion url date; do
         case $conclusion in

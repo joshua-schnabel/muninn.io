@@ -1,0 +1,200 @@
+name: Binary pins
+
+# Every day: is there a newer Telegraf that has been out for 48 hours? If so, a
+# pull request that moves version and checksums in binary-pins.env.
+#
+# Dependabot does not read a download address, so until 2026-12 this was a manual
+# change in nine places. Now one file holds the pin, outside .github/workflows/,
+# because the maintenance app may not touch workflows.
+#
+# A patch or minor release merges by itself once the gates are green, and the
+# next automatic release carries it. A major is assigned to the maintainer. If
+# both exist, the patch or minor goes first.
+#
+# scripts/binary-pins.sh checks a release against two publications of its
+# checksum and the bytes themselves. What a new Telegraf does to muninn is for
+# ci.yml: the reference configuration, every documented plugin option, and the
+# lifecycle and stack tests run against it.
+#
+# Two jobs, for the reason lockfile-maintenance.yml gives. Scheduled runs use the
+# copy on `main`, so a change here takes effect with the next release.
+on:
+  schedule:
+    - cron: "53 2 * * *"   # daily, before security-updates.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: binary-pins
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Look for a newer Telegraf
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # No environment: nothing here can read the maintenance app's key.
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.look.outputs.changed }}
+      old: ${{ steps.look.outputs.old }}
+      new: ${{ steps.look.outputs.new }}
+      base: ${{ steps.look.outputs.base }}
+    steps:
+      - name: Check out dev, without a credential
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          persist-credentials: false
+
+      - name: Move the pin to the newest settled release
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(git rev-parse HEAD)
+          old=$(bash scripts/binary-pins.sh get TELEGRAF_VERSION)
+          new=$(bash scripts/binary-pins.sh newest 48)
+          if [ -z "$new" ]; then new=$(bash scripts/binary-pins.sh newest 48 any); fi
+          if [ -z "$new" ]; then
+            echo "Telegraf $old is current."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bash scripts/binary-pins.sh set "$new"
+          echo "Telegraf $old -> $new"
+          {
+            echo "changed=true"
+            echo "base=$base"
+            echo "old=$old"
+            echo "new=$new"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Hand the result on
+        if: steps.look.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-pins
+          path: binary-pins.env
+          if-no-files-found: error
+          retention-days: 7
+
+  propose:
+    name: Open or refresh the PR into dev
+    runs-on: ubuntu-latest
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    timeout-minutes: 10
+    environment: maintenance
+    # The writes come from the app token; GITHUB_TOKEN gets nothing.
+    permissions: {}
+    steps:
+      - name: Take the result
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary-pins
+          path: ${{ runner.temp }}/update
+
+      - name: Mint a one-hour app token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.MAINTENANCE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Why the Git database API, the signature check, the wait for the head and
+      # the app's token for the merge: lockfile-maintenance.yml, same step.
+      - name: Commit through the API, then open or refresh the PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: maintenance/binary-pins
+          BASE: ${{ needs.update.outputs.base }}
+          DIR: ${{ runner.temp }}/update
+          OLD: ${{ needs.update.outputs.old }}
+          NEW: ${{ needs.update.outputs.new }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          api="repos/${GITHUB_REPOSITORY}/git"
+          if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::base commit from the update job is not a SHA: '$BASE'"
+            exit 1
+          fi
+          for version in "$OLD" "$NEW"; do
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::not a version: '$version'"
+              exit 1
+            fi
+          done
+          major=false
+          [ "${OLD%%.*}" = "${NEW%%.*}" ] || major=true
+          base_tree=$(gh api "$api/commits/$BASE" --jq .tree.sha)
+          blob=$(jq -n --rawfile f "$DIR/binary-pins.env" '{content: ($f | @base64), encoding: "base64"}' \
+            | gh api -X POST "$api/blobs" --input - --jq .sha)
+          tree=$(jq -n --arg base_tree "$base_tree" --arg blob "$blob" \
+            '{base_tree: $base_tree, tree: [{path: "binary-pins.env", mode: "100644", type: "blob", sha: $blob}]}' \
+            | gh api -X POST "$api/trees" --input - --jq .sha)
+
+          # The same update on the same commit is already proposed: leave it, or
+          # the gates would start over every day.
+          state=$(gh pr list --head "$BRANCH" --base dev --state open --json headRefOid --jq '.[0].headRefOid // empty')
+          if [ -n "$state" ]; then
+            current=$(gh api "$api/commits/$state" --jq '[.tree.sha, .parents[0].sha] | join(" ")')
+            if [ "$current" = "$tree $BASE" ]; then
+              echo "Already proposed as $state."
+              exit 0
+            fi
+          fi
+
+          title="chore(deps): Telegraf $OLD to $NEW"
+          jq -n --arg tree "$tree" --arg base "$BASE" --arg title "$title" \
+            '{tree: $tree, parents: [$base], message: $title}' \
+            | gh api -X POST "$api/commits" --input - > "$RUNNER_TEMP/commit.json"
+          commit=$(jq -r .sha "$RUNNER_TEMP/commit.json")
+          if [ "$(jq -r .verification.verified "$RUNNER_TEMP/commit.json")" != "true" ]; then
+            echo "::error::GitHub did not sign the commit ($(jq -r .verification.reason "$RUNNER_TEMP/commit.json")); it could never merge"
+            exit 1
+          fi
+
+          # An auto-merge enabled for the previous content must not take this one,
+          # which may be a major. Before the branch moves, and without `|| true`.
+          if [ -n "$state" ] && [ "$(gh pr view "$BRANCH" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
+            gh pr merge "$BRANCH" --disable-auto
+          fi
+          if gh api "$api/ref/heads/${BRANCH}" --silent 2>/dev/null; then
+            gh api -X PATCH "$api/refs/heads/${BRANCH}" -f sha="$commit" -F force=true --silent
+          else
+            gh api -X POST "$api/refs" -f ref="refs/heads/${BRANCH}" -f sha="$commit" --silent
+          fi
+
+          {
+            echo "Telegraf $OLD to $NEW, from \`.github/workflows/binary-pins.yml\`: [release notes](https://github.com/influxdata/telegraf/releases/tag/v$NEW)."
+            echo
+            echo "The checksum beside the download, the one in the release notes and the downloaded files agree."
+            echo
+            if [ "$major" = true ]; then
+              echo "**A major version: this one is yours to merge.**"
+            else
+              echo "**Merges by itself** once every required check has passed. The next automatic release is a minor one."
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          if [ -n "$state" ]; then
+            gh pr edit "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base dev --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          if [ "$major" = true ]; then
+            gh pr edit "$BRANCH" --add-assignee "$OWNER"
+            exit 0
+          fi
+          for _ in $(seq 10); do
+            head=$(gh pr view "$BRANCH" --json headRefOid --jq .headRefOid)
+            [ "$head" = "$commit" ] && break
+            sleep 3
+          done
+          gh pr merge "$BRANCH" --auto --squash --match-head-commit "$commit"
+          echo "Auto-merge enabled for $commit."

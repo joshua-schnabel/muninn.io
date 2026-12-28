@@ -61,7 +61,7 @@ jobs:
         id: moved
         run: |
           moved=false
-          for file in Cargo.lock Dockerfile; do
+          for file in Cargo.lock Dockerfile binary-pins.env; do
             cmp -s "$file" "published/$file" || moved=true
           done
           echo "moved=$moved" | tee -a "$GITHUB_OUTPUT"

@@ -10,8 +10,8 @@ name: Release (dispatch)
 # ── Automatic patch releases ─────────────────────────────────────────────
 # Weekly, the schedule below runs the same job without anyone pressing the
 # button: scripts/auto-release-check.sh decides whether `dev` holds only
-# dependency and base-image updates and is green, and if so writes the
-# changelog entry itself and releases a patch. A feature, a manifest change or
+# dependency, Telegraf and base-image updates and is green, and if so writes the
+# changelog entry itself and releases a patch, or a minor if Telegraf moved. A feature, a manifest change or
 # an MSRV raise on `dev` waits for the maintainer — the script names what it
 # waits for. Adopted with the pipeline standard, knowing the price: dependency code reaches the published image with nobody having read it. The
 # cooldowns and the gates lower that risk; they do not recognise a
@@ -136,8 +136,9 @@ jobs:
         if: (github.event_name == 'workflow_dispatch' && !inputs.security) || steps.auto.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          # A scheduled run has no inputs and only ever releases a patch.
-          BUMP: ${{ inputs.bump || 'patch' }}
+          # An automatic run has no input; the check above decides: a patch, or a
+          # minor if Telegraf moved.
+          BUMP: ${{ inputs.bump || steps.auto.outputs.bump }}
           AUTOMATIC: ${{ steps.auto.outputs.due }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
@@ -217,7 +218,7 @@ jobs:
           bash scripts/push-signed.sh "$BR"
 
           ORIGIN="Automated"
-          [ "$AUTOMATIC" = true ] && ORIGIN="Automatic (only dependencies or base images changed since the last release)"
+          [ "$AUTOMATIC" = true ] && ORIGIN="Automatic (only dependencies, Telegraf or base images changed since the last release)"
           gh pr create --base main --head "$BR" \
             --title "release: v${N}" \
             --body "${ORIGIN} **${BUMP}** release. Merges to main once checks pass; the pipeline then publishes the image (DockerHub + ghcr), tags v${N}, and creates the GitHub Release."

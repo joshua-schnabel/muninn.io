@@ -131,7 +131,7 @@ which CI runs in the `reference` job:
 
 ```bash
 # the reference TOML must be accepted by the pinned Telegraf
-V=$(sed -n 's/^ARG TELEGRAF_VERSION=//p' Dockerfile)
+V=$(bash scripts/binary-pins.sh get TELEGRAF_VERSION)
 docker run --rm -v "$PWD/docs/reference:/ref:ro" "telegraf:$V" \
   telegraf config check --strict-env-handling --config /ref/telegraf.reference.conf
 ```

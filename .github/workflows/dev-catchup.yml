@@ -126,7 +126,7 @@ jobs:
           set -euo pipefail
           sha=$(gh api "repos/$REPO/commits/dev" --jq .sha)
           moved=false
-          for file in Cargo.lock Dockerfile; do
+          for file in Cargo.lock Dockerfile binary-pins.env; do
             dev=$(gh api "repos/$REPO/contents/$file?ref=$sha" --jq .sha)
             main=$(gh api "repos/$REPO/contents/$file?ref=main" --jq .sha)
             [ "$dev" = "$main" ] || moved=true

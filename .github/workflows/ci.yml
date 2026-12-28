@@ -35,10 +35,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # The version the Dockerfile pins and the reference configuration is verified
-  # against. Kept here so the reference job and the image cannot drift; the
-  # Dockerfile remains the authority and is checked against this value.
-  TELEGRAF_VERSION: "1.41.0"
 
 # ── Pipeline shape ─────────────────────────────────────────────────────────
 #
@@ -438,22 +434,6 @@ jobs:
 
       - name: Install PyYAML
         run: pip install --quiet pyyaml
-
-      # The Dockerfile is the authority on which Telegraf is shipped. If this
-      # workflow's TELEGRAF_VERSION ever disagrees, the reference below would be
-      # verified against a version the image does not carry.
-      - name: The pinned version matches the Dockerfile
-        run: |
-          in_dockerfile="$(grep -oE 'TELEGRAF_VERSION=[0-9]+\.[0-9]+\.[0-9]+' Dockerfile | head -1 | cut -d= -f2)"
-          if [ -z "$in_dockerfile" ]; then
-            echo "::error::could not read TELEGRAF_VERSION from the Dockerfile"
-            exit 1
-          fi
-          if [ "$in_dockerfile" != "$TELEGRAF_VERSION" ]; then
-            echo "::error::Dockerfile pins $in_dockerfile, this workflow pins $TELEGRAF_VERSION"
-            exit 1
-          fi
-          echo "OK: both pin $TELEGRAF_VERSION"
 
       # Checks 3-7 of the design-package suite: the reference config, the
       # ordering fixtures, the plugin options, the Telegraf checksums and the

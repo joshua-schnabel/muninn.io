@@ -78,10 +78,11 @@ just as the Rust is. What is deliberate there:
   1.0.0 carries build provenance signed through GitHub:
   `gh attestation verify oci://docker.io/jschnabel/muninn:<version> --repo joshua-schnabel/muninn.io`.
 
-One accepted trade, stated plainly: **Dependabot patch and minor bumps of
-crates, base images and GitHub's own actions auto-merge into `dev`** once the
+One accepted trade, stated plainly: **patch and minor updates of
+crates, base images, Telegraf and GitHub's own actions auto-merge into `dev`** once the
 full pipeline is green
-(`.github/workflows/dependabot-auto-merge.yml`). A compromised upstream release
+(`dependabot-auto-merge.yml`, `lockfile-maintenance.yml`, `binary-pins.yml`,
+`security-updates.yml`). A compromised upstream release
 that passes every gate would land without a human reading it. It is bounded by a
 48-hour minimum age for every release taken except a fix for a critical
 vulnerability, by `cargo deny`'s advisory gate, and by the fact that `dev` is not `main` — but it is a real trade and it

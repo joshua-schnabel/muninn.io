@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fetch the pinned Telegraf binary, verified against the checksum the Dockerfile
-# already carries.
+# Fetch the pinned Telegraf binary, verified against the checksum in
+# binary-pins.env.
 #
 #   bash scripts/fetch-telegraf.sh <destination-directory> [arch]
 #
@@ -17,17 +17,9 @@
 # (dependabot-core#5819 — the same limitation security.yml records for its
 # pinned Semgrep image).
 #
-# The fix is not a second pin to keep current by hand. ADR-0011 already pins
-# this exact tarball by SHA-256, in the Dockerfile, per architecture — so this
-# reads the version and the checksums from *there* and verifies against them.
-# Bumping Telegraf stays what the ADR says it is: three lines in the Dockerfile,
-# visible in the diff. There is one source of truth and this is downstream of
-# it.
-#
-# The Dockerfile is parsed rather than duplicated for the same reason ci.yml
-# already greps TELEGRAF_VERSION out of it: a second copy of the number is a
-# second thing to keep in step, and the one that drifts is never the one you
-# are looking at.
+# The fix is not a second pin to keep current by hand. ADR-0011 pins this exact
+# tarball by SHA-256, per architecture, in binary-pins.env — so this reads the
+# same file the Dockerfile reads, through scripts/binary-pins.sh.
 
 set -euo pipefail
 
@@ -38,23 +30,9 @@ if [ -z "$DEST" ]; then
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DOCKERFILE="${TELEGRAF_DOCKERFILE:-$ROOT/Dockerfile}"
+pin() { bash "$ROOT/scripts/binary-pins.sh" get "$1"; }
 
-if [ ! -f "$DOCKERFILE" ]; then
-    echo "::error::$DOCKERFILE not found — this script reads the pin from it" >&2
-    exit 1
-fi
-
-# `ARG NAME=value` → value. First match wins; the Dockerfile declares each once.
-arg_from_dockerfile() {
-    sed -n "s/^[[:space:]]*ARG[[:space:]]\+$1=\([^[:space:]]*\).*/\1/p" "$DOCKERFILE" | head -1
-}
-
-VERSION="$(arg_from_dockerfile TELEGRAF_VERSION)"
-if [ -z "$VERSION" ]; then
-    echo "::error::could not read TELEGRAF_VERSION from $DOCKERFILE" >&2
-    exit 1
-fi
+VERSION="$(pin TELEGRAF_VERSION)"
 
 ARCH="${2:-}"
 if [ -z "$ARCH" ]; then
@@ -66,17 +44,12 @@ if [ -z "$ARCH" ]; then
 fi
 
 case "$ARCH" in
-    amd64) SHA="$(arg_from_dockerfile TELEGRAF_SHA256_AMD64)" ;;
-    arm64) SHA="$(arg_from_dockerfile TELEGRAF_SHA256_ARM64)" ;;
+    amd64) SHA="$(pin TELEGRAF_SHA256_AMD64)" ;;
+    arm64) SHA="$(pin TELEGRAF_SHA256_ARM64)" ;;
     # Exactly the Dockerfile's own rule: a new architecture fails loudly rather
     # than proceeding with an unverified binary.
     *) echo "::error::no pinned Telegraf checksum for arch=$ARCH" >&2; exit 1 ;;
 esac
-
-if [ -z "$SHA" ]; then
-    echo "::error::could not read the $ARCH checksum from $DOCKERFILE" >&2
-    exit 1
-fi
 
 mkdir -p "$DEST"
 DEST="$(cd "$DEST" && pwd)"
