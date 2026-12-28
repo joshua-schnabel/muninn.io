@@ -67,8 +67,19 @@ fixture() { # image  name  state  → prints the fixture directory
     local dir="$WORK/$2"
     if [ ! -f "$dir/meta.txt" ]; then
         echo "  ${DIM}building fixture $2 ($1, $3)...${NC}" >&2
-        bash "$ROOT/scripts/fixtures/build-host.sh" "$1" "$dir" "$3" >/dev/null 2>&1 \
-            || { echo "  ${RED}fixture build failed: $2${NC}" >&2; return 1; }
+        # Pulls an image and runs apt, so a registry or mirror hiccup lands here.
+        # One of those cost PR #102 a whole pipeline run, and the log did not say
+        # why, because the output was thrown away. Two more attempts, and the
+        # reason is printed each time.
+        local attempt log="$dir.build.log"
+        mkdir -p "$WORK"   # the log is opened before build-host.sh creates anything
+        for attempt in 1 2 3; do
+            bash "$ROOT/scripts/fixtures/build-host.sh" "$1" "$dir" "$3" >"$log" 2>&1 && break
+            echo "  ${RED}fixture build failed: $2 (attempt $attempt of 3)${NC}" >&2
+            tail -n 5 "$log" | sed 's/^/    /' >&2
+            [ "$attempt" -lt 3 ] || return 1
+            sleep $((attempt * 5))
+        done
     fi
     echo "$dir"
 }
@@ -155,7 +166,7 @@ S8() { # no host mount at all — the invariant, on the artefact
     local rc=$?
     if [ "$rc" != 0 ]; then
         fail S8 "exited ${rc}; a non-zero exit makes Telegraf emit nothing at all"
-    elif [ "$(reason "$out")" = "hostfs_not_mounted" ] && ! echo "$out" | grep -q pending; then
+    elif [ "$(reason "$out")" = "hostfs_not_mounted" ] && ! grep -q pending <<<"$out"; then
         # The image creates /hostfs, so forgetting the mount leaves it empty
         # rather than absent. Naming that specifically is the difference between
         # "mount the host filesystem" and a puzzle about a missing dpkg status.
@@ -173,7 +184,7 @@ S9() { # an empty and then a structurally corrupt dpkg status
 
     : > "$broken/rootfs/var/lib/dpkg/status"
     local out; out=$(check "$broken")
-    if [ "$(field "$out" check_success)" = 0 ] && ! echo "$out" | grep -q pending; then
+    if [ "$(field "$out" check_success)" = 0 ] && ! grep -q pending <<<"$out"; then
         pass S9 "empty dpkg status: check_success=0, reason=$(reason "$out")"
     else
         fail S9 "expected a failure with no counts, got: $out"
@@ -200,7 +211,7 @@ S10() { # a host that is not Debian-family gets a refusal, not a number
     printf 'ID=alpine\nVERSION_ID="3.20"\n' > "$d/rootfs/etc/os-release"
 
     local out; out=$(check "$d")
-    if [ "$(reason "$out")" = "host_not_debian_family" ] && ! echo "$out" | grep -q pending; then
+    if [ "$(reason "$out")" = "host_not_debian_family" ] && ! grep -q pending <<<"$out"; then
         pass S10 "an Alpine host is refused rather than answered with apt's opinion"
     else
         fail S10 "expected host_not_debian_family without counts, got: $out"
@@ -329,7 +340,7 @@ S12() { # end to end: the module enabled, in a running container
     local deadline1=$(( SECONDS + 60 )) checked=0
     while [ "$SECONDS" -lt "$deadline1" ]; do
         curl -sf http://localhost:18081/metrics 2>/dev/null \
-            | grep -q 'muninn_module_check_success{module="updates"} 1' && { checked=1; break; }
+            | grep 'muninn_module_check_success{module="updates"} 1' >/dev/null && { checked=1; break; }
         sleep 2
     done
     if [ "$checked" = 1 ]; then
@@ -407,14 +418,14 @@ S13() { # a failing module degrades muninn; it does not stop it
         docker logs muninn-updates-test 2>&1 | tail -20
     else
         local metrics; metrics=$(curl -s http://localhost:18081/metrics 2>/dev/null)
-        if echo "$metrics" | grep -q 'muninn_module_check_success{module="updates"} 0'; then
+        if grep -q 'muninn_module_check_success{module="updates"} 0' <<<"$metrics"; then
             pass S13 "still ready, and the failure is reported rather than hidden"
         else
             fail S13 "ready, but the failed check is not visible on /metrics"
             echo "$metrics" | grep muninn_module || true
         fi
         local status; status=$(curl -s http://localhost:18081/status 2>/dev/null)
-        if echo "$status" | grep -q '"degraded"'; then
+        if grep -q '"degraded"' <<<"$status"; then
             pass S13b "/status reports degraded — a working agent with one module down"
         else
             fail S13b "/status does not report degraded: $status"

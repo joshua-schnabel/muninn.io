@@ -15,7 +15,7 @@
 
 set -uo pipefail
 
-TELEGRAF_VERSION="1.39.2"
+TELEGRAF_VERSION="1.41.0"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
@@ -126,7 +126,7 @@ fi
 # whatever the code happens to do.
 info "5/7  plugin options exist in Telegraf ${TELEGRAF_VERSION}"
 TELEGRAF_VERSION="$TELEGRAF_VERSION" python3 - <<'PY' && pass "every plugin option exists upstream" || fail "unknown plugin option(s)"
-import re, os, pathlib, sys, urllib.request
+import re, os, pathlib, sys, time, urllib.request
 
 ver = 'v' + os.environ['TELEGRAF_VERSION']
 base = f'https://raw.githubusercontent.com/influxdata/telegraf/{ver}/plugins'
@@ -169,23 +169,38 @@ COMMON = {
     'outputs': {'alias'},
 }
 
-cache, missing = {}, []
+def fetch(plug):
+    # GitHub's raw host answers 503 now and then. Without a retry one such answer
+    # failed the gate, and did so by reporting options as missing that exist.
+    for attempt in range(1, 5):
+        try:
+            return urllib.request.urlopen(f'{base}/{plug}/sample.conf', timeout=30).read().decode()
+        except Exception as e:
+            print(f'  could not fetch {plug} (attempt {attempt} of 4): {e}')
+            if attempt < 4:
+                time.sleep(5 * attempt)
+    return None
+
+cache, missing, unfetched = {}, [], []
 for plug, opt in sorted(pairs):
     if opt in COMMON.get(plug.split('/')[0], ()):
         continue
     if plug not in cache:
-        try:
-            cache[plug] = urllib.request.urlopen(f'{base}/{plug}/sample.conf', timeout=30).read().decode()
-        except Exception as e:
-            print(f'  could not fetch {plug}: {e}')
-            cache[plug] = ''
+        cache[plug] = fetch(plug)
+        if cache[plug] is None:
+            unfetched.append(plug)
+    if cache[plug] is None:
+        continue
     if not re.search(rf'^\s*#?\s*{re.escape(opt)}\s*=', cache[plug], re.M):
         missing.append(f'{plug}.{opt}')
 
 print(f'  checked {len(pairs)} options across {len(cache)} plugins')
 for m in missing:
     print('  not found:', m)
-sys.exit(1 if missing else 0)
+for p in unfetched:
+    print('  NOT CHECKED, sample.conf could not be fetched:', p)
+# Unchecked is a failure too: a gate that could not look must not report success.
+sys.exit(1 if missing or unfetched else 0)
 PY
 
 # ── 6. The pinned Telegraf checksums match upstream and ADR-0011 ─────────────
@@ -196,8 +211,8 @@ trap 'rm -rf "$tmp"' EXIT
   cd "$tmp"
   for arch in amd64 arm64; do
     url="https://dl.influxdata.com/telegraf/releases/telegraf-${TELEGRAF_VERSION}_linux_${arch}.tar.gz"
-    curl -sfL -o "telegraf-${TELEGRAF_VERSION}_linux_${arch}.tar.gz" "$url"
-    curl -sfL "${url}.DIGESTS" >> DIGESTS.all
+    curl -sfL --retry 3 --retry-delay 2 -o "telegraf-${TELEGRAF_VERSION}_linux_${arch}.tar.gz" "$url"
+    curl -sfL --retry 3 --retry-delay 2 "${url}.DIGESTS" >> DIGESTS.all
   done
   sha256sum -c DIGESTS.all >/dev/null 2>&1
 ) && pass "tarballs match upstream DIGESTS" || fail "tarball checksum mismatch"

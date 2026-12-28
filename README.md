@@ -8,7 +8,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/muninn.io/ci.yml?branch=dev&label=CI&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/actions/workflows/ci.yml)
 [![Security](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/muninn.io/security.yml?branch=dev&label=security&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/actions/workflows/security.yml)
-[![Coverage](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/muninn.io/ci.yml?branch=dev&label=coverage%20%E2%89%A5%2080%25&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/muninn.io/ci.yml?branch=dev&label=coverage%20gate&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/joshua-schnabel/muninn.io?logo=github&logoColor=white)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/joshua-schnabel/muninn.io?logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/issues)
 [![Last commit](https://img.shields.io/github/last-commit/joshua-schnabel/muninn.io/dev?label=last%20change&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/commits/dev)  
@@ -107,12 +107,16 @@ Four details in that compose file are easy to get wrong and slow to debug —
 `stop_grace_period`, `hostname`, the tmpfs and the two ports. Each is explained
 in [`docs/host-mounts.md`](docs/host-mounts.md).
 
-**`0.1.0` is the first release.** It is published to
+**muninn is released**; the
+[latest release](https://github.com/joshua-schnabel/muninn.io/releases/latest)
+names the current version. It is published to
 [Docker Hub](https://hub.docker.com/r/jschnabel/muninn/tags) and mirrored
 byte-identically to `ghcr.io/joshua-schnabel/muninn.io`, multi-arch for
 `linux/amd64` and `linux/arm64`. Pin the version rather than the moving `dev`
-tag, which continues to carry pre-release builds from the `dev` branch. It is a
-`0.x` release — what a version number promises here is in
+tag, which continues to carry pre-release builds from the `dev` branch. The
+stable surface is frozen — every YAML key, exit code, `muninn_*` metric name,
+both health endpoints and the container contract now need a major release to
+break. What a version number promises here is in
 [`docs/versioning.md`](docs/versioning.md).
 
 ## Two metrics endpoints
@@ -192,10 +196,10 @@ To report a vulnerability: [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ```bash
 cargo t-all         # every test in the workspace
-cargo lint          # clippy --all-targets --all-features -- -D warnings
+cargo lint          # clippy --all-targets --all-features -- -D warnings -W deprecated
 cargo fmt-check     # formatting, as CI checks it
 cargo audit-all     # cargo-deny: advisories, licences, bans, sources
-cargo cov-ci        # coverage gate, >= 80 % workspace lines
+cargo cov-ci        # coverage gate over the workspace's lines
 ```
 
 The system suites need the image (`docker build -t muninn:dev .`):
@@ -220,7 +224,7 @@ agent, read [`AGENTS.md`](AGENTS.md) first.
 | [Supervision](docs/supervision.md) | Signals, exit codes, diagnosis |
 | [Rendering](docs/telegraf-rendering.md) | How the Telegraf config is produced |
 | [Hardening](docs/hardening.md) | Container security posture |
-| [Security audit](docs/security-audit.md) | The 2026-08-08 review: findings, and what was checked and holds |
+| [Security audit](docs/security-audit.md) | Every review pass: findings, and what was checked and holds |
 | [Testing](docs/testing.md) | Test pyramid, coverage, the no-sleep rule |
 | [Troubleshooting](docs/troubleshooting.md) | Symptom, cause, fix |
 | [CI/CD](docs/ci-cd.md) | Pipeline, release path, repository setup |

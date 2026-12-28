@@ -6,8 +6,8 @@ what it needs from the host, and where it stops being trustworthy.
 All modules are **off by default**. `enabled: true` is the only thing every
 module has in common.
 
-Verified against **Telegraf 1.39.2**. Every plugin option named here exists in
-that version's `sample.conf`, and `scripts/verify-design-package.sh` checks that
+Verified against the Telegraf the `Dockerfile` pins (`TELEGRAF_VERSION`). Every
+plugin option named here exists in that version's `sample.conf`, and `scripts/verify-design-package.sh` checks that
 mechanically on every pipeline run.
 
 ## At a glance
@@ -506,6 +506,33 @@ modules:
 | `interval` | duration | `1h` | Own schedule — package state changes slowly and the check is comparatively expensive |
 | `security_only_metric` | boolean | `true` | Report the security subset alongside the total |
 
+**Private registries need a credential, and this is not optional.** The daemon
+does the network work but holds none of its own: `docker login` writes to the
+*client's* `~/.docker/config.json`, and the Docker CLI passes the credential to
+the daemon per request. muninn replaces the CLI on this path, so it has to be
+given one too. A host where `docker pull` succeeds by hand tells you nothing
+about what muninn can resolve — that assumption is what ADR-0013 originally
+recorded, and cell I11 of `scripts/image-updates-test.sh` disproved it.
+
+```yaml
+registry_auth:
+  - registry: registry.example.com
+    username: robot
+    password_file: /run/secrets/registry-password
+```
+
+`registry` is the host exactly as it appears in an image reference: no scheme,
+no repository path, with the port when there is one, and `docker.io` for Docker
+Hub — including for images written unqualified as `alpine:3.19`. Public
+registries need no entry; muninn sends no credential when nothing matches,
+which is what keeps an anonymous lookup working.
+
+`password_file` is a path, never a password. It is read inside the process that
+performs the check, so the value never reaches the generated Telegraf
+configuration nor any command line. A file that cannot be read drops that one
+entry with a log line naming the registry and the path — never the contents —
+and the containers on that registry then report `distribution_query_failed`.
+
 **Renders to** `[[inputs.exec]]` with `data_format = "influx"`, running
 
 ```toml
@@ -513,7 +540,8 @@ commands = [["/usr/local/bin/muninn", "update-check"]]
 environment = ["HOSTFS=/hostfs", "TMPDIR=/run/muninn"]
 ```
 
-Telegraf has no package input plugin — all 249 in 1.39.2 were checked — so
+Telegraf has no package input plugin
+([ADR-0009](adr/0009-updates-module-approach.md) records the check), so
 `exec` is the only route available, and what it executes is muninn itself. There
 is no separate helper binary to keep in step, and the same command is available
 to an operator:
@@ -740,6 +768,7 @@ modules:
     interval: 1h
     container_include: []
     container_exclude: []
+    registry_auth: []
 ```
 
 | Option | Type | Default | Effect |
@@ -750,6 +779,34 @@ modules:
 | `interval` | duration | `1h` | Own schedule, and the run's own budget — see below |
 | `container_include` | list of globs | `[]` | Container names to check (allow-list) |
 | `container_exclude` | list of globs | `[]` | Container names to skip |
+| `registry_auth` | list | `[]` | Credentials for registries that require them — see below |
+
+**Private registries need a credential, and this is not optional.** The daemon
+does the network work but holds none of its own: `docker login` writes to the
+*client's* `~/.docker/config.json`, and the Docker CLI passes the credential to
+the daemon per request. muninn replaces the CLI on this path, so it has to be
+given one too. A host where `docker pull` succeeds by hand tells you nothing
+about what muninn can resolve — that assumption is what ADR-0013 originally
+recorded, and cell I11 of `scripts/image-updates-test.sh` disproved it.
+
+```yaml
+registry_auth:
+  - registry: registry.example.com
+    username: robot
+    password_file: /run/secrets/registry-password
+```
+
+`registry` is the host exactly as it appears in an image reference: no scheme,
+no repository path, with the port when there is one, and `docker.io` for Docker
+Hub — including for images written unqualified as `alpine:3.19`. Public
+registries need no entry; muninn sends no credential when nothing matches,
+which is what keeps an anonymous lookup working.
+
+`password_file` is a path, never a password. It is read inside the process that
+performs the check, so the value never reaches the generated Telegraf
+configuration nor any command line. A file that cannot be read drops that one
+entry with a log line naming the registry and the path — never the contents —
+and the containers on that registry then report `distribution_query_failed`.
 
 **Renders to** `[[inputs.exec]]` with `data_format = "influx"`, running
 

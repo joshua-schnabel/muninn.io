@@ -16,8 +16,8 @@ the housekeeping PR arrived red the first time it ran.
 
 ## One-click release (recommended)
 
-Actions → **Release (dispatch)** → *Run workflow* → pick `patch`, `minor` or
-`major`.
+Actions → **Release (dispatch)** → *Run workflow* on **`main`** → pick `patch`,
+`minor` or `major`.
 
 It computes the next version from the higher of the last `v*` tag and the topmost
 released changelog version, stamps `## [Unreleased]` as `## [X.Y.Z] - <today>`,
@@ -35,9 +35,12 @@ Two things about the button look like bugs and are not:
 - **It is only listed once the workflow file is on the default branch.** That is
   how `workflow_dispatch` works; a release workflow living only on `dev` has no
   button anywhere.
-- **Without `RELEASE_PAT` the PR does not trigger CI**, so its required checks
-  never run and auto-merge waits forever. The workflow says so in a warning
-  annotation — merge that PR by hand, or add the secret.
+- **It only works on `main`.** The `release` environment holds the app's key and
+  admits no other branch. The run uses `main`'s copy of the workflow, so a change
+  to it takes effect one release later.
+
+**On Fridays it may release a patch by itself**, when only dependencies or base
+images moved: [`ci-cd.md`](ci-cd.md#automatic-patch-releases).
 
 ## Manual release (`dev → main`)
 
@@ -49,6 +52,11 @@ open its PR.
 Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`; the accumulated entries
 stay under it. Pick `X.Y.Z` per SemVer — [`versioning.md`](versioning.md) says
 what the number promises.
+
+Then run `scripts/set-workspace-version.sh X.Y.Z`. It stamps `Cargo.toml` and
+`Cargo.lock` together, so neither is yours to edit by hand. The one-click path
+above already calls it for you. The **version gate** catches a skipped stamp: it
+compares `CHANGELOG.md` against `[workspace.package].version`.
 
 ### 2. Open the release PR `dev → main`
 
@@ -72,7 +80,8 @@ merge dev → main
 ci.yml (main push)                          → Docker Hub  :latest  :0.2.0
       ├─ builds nothing new — tags the already-scanned digests
       ├─ mirrors the exact image to ghcr.io → ghcr.io/.../muninn.io :latest :0.2.0
-      └─ creates the git tag (RELEASE_PAT)  → v0.2.0
+      ├─ signs build provenance for the manifest digest
+      └─ creates the git tag (release app)  → v0.2.0
                                                  │
                                                  ▼ (tag push)
 release.yml
@@ -92,9 +101,9 @@ release.yml
 - `0.x` and any pre-release (`-rc.1`, `-beta`, …) are flagged **pre-release** on
   GitHub.
 - The housekeeping PR **auto-merges** once its checks pass.
-- A registry hiccup while resolving the manifest digest only omits that line from
-  the notes; it never blocks the release. The same is true of the test report —
-  the notes stay silent rather than claim a verdict they cannot show.
+- The Release stops if the registry no longer serves the digest the tag records.
+  A missing test report does not stop it — the notes stay silent rather than
+  claim a verdict they cannot show.
 
 ## Verify a release
 
@@ -102,6 +111,10 @@ release.yml
 # Image on both registries, multi-arch (two entries), same digests:
 docker buildx imagetools inspect docker.io/jschnabel/muninn:0.2.0
 docker buildx imagetools inspect ghcr.io/joshua-schnabel/muninn.io:0.2.0
+
+# The image was built by this repository's pipeline (releases after 1.0.0):
+gh attestation verify oci://docker.io/jschnabel/muninn:0.2.0 \
+  --repo joshua-schnabel/muninn.io
 
 # Tag and GitHub Release exist:
 git ls-remote --tags origin v0.2.0
@@ -120,14 +133,18 @@ docker buildx imagetools inspect docker.io/jschnabel/muninn:staging-linux-amd64
 ## When a release goes half-way
 
 `release.yml` has a `workflow_dispatch` entry point taking an existing tag. It
-does the same work the tag push would have done and creates nothing twice:
-`gh release view` makes creation idempotent, uploads use `--clobber`, and every
-step reads the tag rather than the branch the button was pressed on.
+does the same work the tag push would have done and creates nothing twice: a
+draft left by a failed run is refreshed and published, a published Release is
+left alone, and every step reads the tag rather than the branch the button was
+pressed on.
 
-Use it when the tag was pushed by `GITHUB_TOKEN` — which starts no workflow, and
-is exactly what happened to v0.1.0: image, mirror and tag all shipped, and the
-Release, the SBOM, the test report and the housekeeping PR did not, with every
-job in the run green. Also use it when a run failed part-way through.
+Use it when a run failed part-way through and can no longer be rerun. If the
+`tag` job itself failed, the image is out and only the tag is missing: rerun that
+job.
+
+**If `prepare-dev` failed**, `dev` lacks `main`'s release commits and the next
+release PR will conflict. Branch from `dev`, `git merge origin/main`, resolve,
+run `scripts/reopen-changelog.sh`, and merge that PR with a **merge commit**.
 
 Do **not** cut a new version to fix a broken release run. The tag is fine; only
 the work that happens after it is missing.
@@ -139,7 +156,7 @@ the work that happens after it is missing.
   three things stand in the way of a hand-pushed one: `ci.yml` does not trigger
   on tags at all, so no image is built or published; `release.yml` refuses a tag
   that does not point at a commit on `main`; and it refuses one that does not
-  carry the `muninn-manifest-digest:` annotation `publish` writes, because a
+  carry the `image-digest:` annotation the `tag` job writes, because a
   Release has to name the bytes it describes.
 - **The version lives in `CHANGELOG.md` and nowhere else you touch.**
 - **First release ever:** with no existing tag, the gate only checks that the

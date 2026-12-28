@@ -187,10 +187,10 @@ from reading the environment and test the decision.
 
 ## Coverage
 
-CI enforces ≥ 80 % workspace line coverage:
+CI enforces a floor on workspace line coverage, `--fail-under-lines` in `ci.yml`:
 
 ```bash
-cargo cov-ci        # cargo llvm-cov --workspace --lcov ... --fail-under-lines 80
+cargo cov-ci        # cargo llvm-cov --workspace --lcov ... --fail-under-lines <n>
 cargo cov-html      # per-file, per-region report
 ```
 
@@ -200,7 +200,7 @@ floor — a well-covered crate can mask an entirely untested module. It counts
 had a function at ~100 % coverage that was unreachable in production, with three
 tests inflating the gate while asserting nothing about the shipped binary.
 
-Treat 80 % as a floor against collapse, not as evidence anything is tested.
+Treat the number as a floor against collapse, not as evidence anything is tested.
 
 ## Running
 

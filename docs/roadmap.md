@@ -15,26 +15,8 @@ Releases go to `jschnabel/muninn`, mirrored to
 `ghcr.io/joshua-schnabel/muninn.io`. Pushes to `dev` publish a pre-release tag
 alongside them. `CHANGELOG.md` is the record of what has shipped and the version
 gate's authority — the next version is cut by naming it there and opening a
-`dev → main` pull request, and `publish` tags the release from it.
+`dev → main` pull request, and the pipeline tags the release from it.
 [`releasing.md`](releasing.md) is the runbook.
-
-**The staging-tag cleanup may still be failing, and a green run does not tell
-you.** The `publish` job's Docker Hub `DELETE` was reported returning `HTTP 403`,
-leaving `staging-linux-amd64` and `staging-linux-arm64` behind on every run. The
-step is deliberately best-effort and exits zero whatever the status, so the
-pipeline stays green either way — which means this is not something CI will
-report resolved. Check the tag list on Docker Hub; if they are still there, the
-`DOCKERHUB_TOKEN` needs the **Delete** scope, which
-[`ci-cd.md`](ci-cd.md#repository-settings--maintainer-by-hand) already
-specifies.
-
-## Before 1.0
-
-[`release-1.0.md`](release-1.0.md) is the canonical list of what has to close
-before the interfaces in [`versioning.md`](versioning.md) are frozen — twenty-three
-findings from two review passes, each assigned to a pull request. The items below
-that appear there too are cross-referenced from it; this page stays the backlog,
-that one is the release gate.
 
 ## Next
 
@@ -49,24 +31,20 @@ be installed into a fixture without changing the package state being measured.
 Somewhere between "build the fixture, then install it" and "run apt-check in a
 sibling container against the exported rootfs".
 
-**Measure `image_updates` against an authenticated registry.** The module is
-verified against public images only. A private registry the host can already
-pull from should work through the daemon's own stored credentials with no
-change to muninn, but nothing in the repository records that it does, or what
-an expired credential looks like — all of it lands in
-`distribution_query_failed`. Needs a local authenticated registry in
-`scripts/image-updates-test.sh` before any reason token is split.
-[R9](risks.md), [ADR-0013](adr/0013-image-updates-via-docker-api.md).
+**Split `distribution_query_failed` by cause, if it is worth it.** The token
+covers four distinct situations — the registry was unreachable, the credential
+was rejected, the repository is not there, and an image built locally on a
+containerd image store that never left the host. The daemon's HTTP status
+separates at least the first three and the module already keeps it, so this is
+now a measurable change rather than an invented distinction — which is what
+[R9](risks.md) required before it could be made. It changes a label vocabulary
+an operator may have in alert rules, so it needs its own decision.
 
-**Six suppressed image findings expire 2026-11-03.** One gRPC-Go finding and
-five rclone findings, all in Go modules vendored into the Telegraf binary, all
-unreachable from any configuration muninn can generate, and none carried by a
-Telegraf release. Four of the five rclone entries were added on 2026-08-06, when
-Trivy began reporting them against an image nothing had changed. Rechecked
-2026-08-09: still no newer Telegraf release, so the dates were deliberately not
-extended — an expiry that moves because the answer was "no change" is not an
-expiry. When they pass the image scan blocks again, which is the point.
-[`hardening.md`](hardening.md), and `.trivyignore.yaml` is the authority.
+**Two unmaintained crates, accepted until 2027-03-28.** `unsafe-libyaml` (under
+`serde_yaml_ng`) and `humantime` have no maintainer and no successor version. No
+vulnerability is known in either, and both only ever read the operator's own
+configuration file. Before the date passes, decide on replacements: `deny.toml` is
+the authority, and once it has passed the advisory blocks a release again.
 
 **A bounded restart, if operational experience asks for it.** Off by default, at
 most three attempts, exponential backoff — the room

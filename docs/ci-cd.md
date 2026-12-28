@@ -4,11 +4,6 @@
 > page describes what they do and lists the settings a maintainer still has to
 > apply by hand — the pipeline cannot configure its own branch protection or
 > create its own credentials.
->
-> **Before the first push to `dev` after this lands**, add the two Docker Hub
-> settings in [Repository settings](#repository-settings--maintainer-by-hand).
-> Without them `push` fails with a message naming them, and nothing is
-> published.
 
 ## Pipeline shape
 
@@ -18,50 +13,90 @@ same artefact.** The bytes that are scanned, integration-tested and published ar
 byte-identical. A pipeline that rebuilds between scanning and publishing has not
 scanned what it published.
 
+**And that is checked, not assumed.** `build` records the tarball's SHA-256
+beside it and every consumer verifies it before touching the bytes. Until the
+[2026-08-12 audit](security-audit.md#m-03--nothing-checked-that-the-published-bytes-were-the-built-bytes)
+the paragraph above was a guarantee resting entirely on GitHub's artefact store,
+with nothing in this repository that would have noticed if it had not held.
+
 ```
 release-dispatch.yml (optional entry point) → release PR into main
                                       ▼
+── Source ─────────────────────────────────────────────────────────────────
 check ─┬ test (stable + beta canary) ─┐
+       ├ msrv ────────────────────────┤
        ├ supply-chain ────────────────┤
-       ├ coverage (needs test) ───────┤
+       ├ coverage ────────────────────┤
        ├ reference ───────────────────┤
        └ version-gate ────────────────┤
+                                      ▼
+                                 SOURCE GATE
+── Image ─────────────────────────────┼────────────────────────────────────
                                       ▼
             build (per arch, native) → image.tar artefact
                ├ scan        (Trivy on the artefact)
                ├ integration (compose stack + hardened image)
                └ updates     (the module against real host trees)
                                       ▼
-            push (per arch, push events only) → digest artefact
+                                  IMAGE GATE
+── Release (push, or a dispatch on dev) ┼──────────────────────────────────
                                       ▼
-            publish → multi-arch manifest, ghcr mirror, tag
+            push (per arch) → digest artefact
+                                      ▼
+            publish → multi-arch manifest, ghcr mirror
+                                      ▼
+            attest  → build provenance for the manifest digest
+                                      ▼
+            tag     → main only: vX.Y.Z, pushed by the release app
                                       ▼
             release.yml → GitHub Release + housekeeping PR into dev
-                          (needs RELEASE_PAT on the tag push, or it never starts)
 ```
 
-`publish` needs `scan`, `integration` **and** `updates`, so nothing unscanned or
-untested can ship.
+**The gates are the stage boundaries**, not a verdict standing beside them:
+`build` depends on `source-gate` and `push` on `image-gate`, so each stage's
+membership is written down exactly once, in that gate's `needs`. `build` used to
+re-list the source jobs, which made the gate's list a second copy of the same
+set — and that copy had already drifted: `msrv` was in neither, so a job that
+ran on every pull request for a whole release gated nothing at all.
+
+`push` reaches a registry only behind `image-gate`, which covers `scan`,
+`integration` **and** `updates`, so nothing unscanned or untested can ship.
+
+**`coverage` hangs off `check`, not off `test`**, so it runs alongside the two
+toolchain legs. `cargo llvm-cov --workspace` runs the whole suite itself,
+instrumented, so waiting for `test` bought no extra confidence — only the
+duration of a full workspace suite on the critical path, part of it spent
+waiting on the beta leg, which `continue-on-error` forbids from blocking
+anything. The cost is a coverage run that is also spent on a red push; both jobs
+are still in `source-gate`, so neither stops blocking.
+
+Job display names carry a `Source ·` / `Image ·` / `Release ·` / `Security ·`
+prefix. GitHub has no stages of its own — the run graph is drawn from `needs`
+alone — so the prefixes are what makes the job list group by stage, and each
+gate writes its members and their results to the run summary. The three **gate**
+names deliberately carry no prefix; see "Repository settings" below.
 
 ## Jobs
 
 | Job | Runs | Blocks on |
 |---|---|---|
-| `check` | `cargo fmt --check`, `cargo clippy -D warnings` | any warning |
+| `check` | The version-ordering tests, `cargo fmt --check`, `cargo clippy -D warnings -W deprecated` | any warning except a deprecation |
 | `test` | `cargo test --workspace --locked` on stable and beta | stable only — beta is a non-blocking canary for the next compiler |
-| `supply-chain` | `cargo deny check` | advisories, disallowed licences, banned crates, unknown registries |
-| `coverage` | `cargo llvm-cov --fail-under-lines 80` | under 80 % workspace lines |
+| `supply-chain` | `cargo deny check`, retried if the advisory-database fetch hangs | disallowed licences, banned crates, unknown registries; advisories by [gate mode](#the-two-gate-modes) |
+| `coverage` | `cargo llvm-cov --fail-under-lines` | workspace line coverage under the floor |
 | `reference` | `scripts/verify-design-package.sh` (checks 2–7) | the pinned Telegraf rejecting the reference config, a documented plugin option that does not exist, a checksum mismatch, a broken doc link |
 | `version-gate` | CHANGELOG version is valid SemVer and greater than the last tag | invalid or non-successor version |
 | `build` | Docker build per architecture into `image.tar` | build failure, Telegraf checksum mismatch |
-| `scan` | Trivy on the artefact | **fixable** CRITICAL/HIGH |
+| `scan` | Trivy on the artefact | **fixable** CRITICAL/HIGH, by [gate mode](#the-two-gate-modes) |
 | `integration` | Load the image; `integration-test.sh` then `container-test.sh` | any assertion |
 | `updates` | Load the image; `updates-test.sh` against real Debian and Ubuntu trees, then `image-updates-test.sh` against the runner's own daemon | any assertion |
+| `source-gate` / `image-gate` | Nothing. They read `toJSON(needs)` and fail if any member is not `success` | any member of their stage |
 | `push` / `publish` | Push by digest, assemble the manifest, mirror to ghcr, create the tag | — |
 
-`version-gate` **always runs** and decides internally whether to enforce. A
-skipped job in `needs:` skips its dependents, so it must not be conditional at
-the job level — it is a deliberate no-op pass on non-release events.
+`version-gate` **always runs** and decides internally whether to enforce. It
+must not be conditional at the job level: `source-gate` counts anything that is
+not `success` as a failure, so a *skipped* `version-gate` would fail the gate
+and take `build` with it. It is a deliberate no-op pass on non-release events.
 
 `test` and `coverage` fetch Telegraf with `scripts/fetch-telegraf.sh` and set
 `MUNINN_TELEGRAF_BIN`. Without it the tests that need a real Telegraf skip
@@ -78,6 +113,39 @@ verifies the download against them. There is one pin, it is the one
 [ADR-0011](adr/0011-telegraf-pinning.md) already describes, and bumping Telegraf
 stays the three-line Dockerfile change that ADR specifies.
 
+## The two gate modes
+
+`supply-chain` and `scan` judge a change by where it is headed:
+
+| Mode | Applies to | Fails on |
+|---|---|---|
+| **compare** | anything into `dev` — a pull request, a push, a dispatch | only what the change *adds*: an advisory its base does not have, a fixable CRITICAL/HIGH the published `:dev` image does not carry |
+| **strict** | everything else, above all `main` | every advisory, every fixable CRITICAL/HIGH, every expired suppression |
+
+A finding published against something `dev` already carries is not the fault of
+the next pull request, and failing it there also fails the update that fixes it.
+What is already on `dev` is printed as a warning. A release into `main` stays
+strict, so nothing ships with a known finding nobody has argued for.
+
+- **It fails closed.** If the base cannot be judged, the advisory check fails
+  and the image scan treats every finding as new.
+- **Bans, licences and sources block in both modes.** A change can always fix
+  what it adds there.
+- **What is only a warning here is reported elsewhere.** `advisories.yml` and
+  `image-scan.yml` check `dev` every day and turn red, and the
+  [watchdog](workflows.md#watchdogyml--one-issue-instead-of-a-mail-per-failure)
+  puts that into its issue.
+
+## Tool pins
+
+The version of `cargo-llvm-cov` and the actionlint and Semgrep images sit in
+`.github/tool-pins.env`, read through `scripts/tool-pins.sh get`, which refuses
+a malformed value. Dependabot reads neither a `cargo install --version` nor a
+`docker run` image, so the weekly `tool-pins.yml` proposes the bumps in a pull
+request, which waits for review.
+`cargo-deny` is unpinned on purpose, so that it keeps picking up new advisory
+classes.
+
 ## What can reach a credential
 
 The pipeline's own hardening is summarised in
@@ -87,19 +155,19 @@ shapes are worth knowing when editing a workflow here:
 **No job runs `cargo` with a write token.** `actions/checkout` persists its
 token into `.git/config`, and `cargo` executes build scripts from every
 dependency. Every checkout therefore sets `persist-credentials: false` except
-`release.yml`'s `prepare-dev`, which pushes and runs no third-party code.
-`release.yml` is split into `test-report` (`contents: read`, runs `cargo`,
-uploads an artefact) and `github-release` (`contents: write`, downloads it) for
-exactly this reason — if you add a `cargo` step, it belongs in the first job.
+the one in `ci.yml`'s `tag` job, which exists to push and runs nothing else.
+`release.yml` is split into `test-report` and `image` (`contents: read`; they run
+`cargo` and Trivy and upload artefacts) and `github-release` (`contents: write`,
+downloads them) for exactly this reason — a step that needs `cargo` or a
+third-party action belongs in one of the first two.
 
-**`ci.yml`'s `publish` used to be the second exception**, on the argument that
-it runs no cargo. It runs `download-artifact`, two `docker/login-action` steps
-and skopeo, which is third-party code with the token in `.git/config` beside it
-— so the argument was about the wrong thing, and the exception is gone (F-13).
-The credential now reaches only the step that pushes the tag, through git's
-`extraheader` rather than a remote URL, and a `trap` removes it on the way out
-including when the push fails. A URL is argv, and argv is world-readable on the
-runner and survives in `git remote -v` for whatever runs next.
+**The release commits never meet git's credentials.** `release-dispatch.yml` and
+`prepare-dev` commit locally, unsigned, and `scripts/push-signed.sh` recreates the
+commits through the Git database API, where GitHub signs them as the release app.
+
+**`publish` holds no repository credential.** It runs third-party actions beside
+the registry token, so the tag push is a job of its own, `tag`, where nothing but
+GitHub's own actions runs (F-13).
 
 **Credentials go through stdin or a file, never argv.** `/proc/<pid>/cmdline` is
 readable by every process on the runner. `skopeo login --password-stdin` with
@@ -155,11 +223,8 @@ does not, so a suppressed finding still reaches the Security tab. Every entry
 needs an expiry date and a reason the code is unreachable in muninn's generated
 configuration — not merely "not fixed upstream yet".
 
-Every entry is a Go module vendored into the Telegraf binary rather than one of
-muninn's own dependencies. The reasoning, and the table of what they are, is in
-[`hardening.md`](hardening.md#the-suppressed-findings-and-why) — the file itself
-is the authority, because a count repeated here is wrong the next time one is
-added, and this one was.
+The reasoning is in [`hardening.md`](hardening.md#the-suppressed-findings-and-why);
+the file itself is the authority on what is suppressed now.
 
 ## Architectures
 
@@ -191,9 +256,8 @@ Two things about the button itself, both of which look like bugs and are not:
 - **It is only listed once the workflow file is on the default branch.** That is
   how `workflow_dispatch` works. A release workflow that lives only on `dev` has
   no button anywhere.
-- **Without `RELEASE_PAT` the PR does not trigger CI**, so its required checks
-  never run and auto-merge waits forever. The workflow says so in a warning
-  annotation; merge that PR by hand, or add the secret.
+- **Start it on `main`.** The `release` environment admits `main` and `v*.*.*`
+  tags only, so a run started on another branch never gets the app's key.
 
 **By hand.** The same three steps, done manually — which is also what you fall
 back to if the dispatch cannot open its PR:
@@ -215,24 +279,38 @@ gate stayed green because nothing compared the two. v0.3.0 shipped that way.
 
 A hand-pushed tag therefore publishes nothing now. It still reaches `release.yml`,
 which refuses it twice over: the commit must be on `main`, and the tag must carry
-the `muninn-manifest-digest:` annotation that `publish` writes.
+the `image-digest:` annotation that the `tag` job writes.
 
-### Why the tag is pushed with `RELEASE_PAT`
+### Automatic patch releases
+
+On Fridays `release-dispatch.yml` also runs on a schedule. If `dev` differs from
+the last release only in `Cargo.lock` or the Dockerfile's `FROM` lines — besides
+documentation, `.github/`, `.claude/` and `scripts/`, which do not ship — and is
+green, `scripts/auto-release-check.sh` writes the changelog entry and a patch
+release goes out by itself. Anything else, a Telegraf bump included, waits for
+you, and the run says what it waited for.
+
+**Accepted with the pipeline standard, December 2026:** dependency code reaches
+the published image without anyone having read it, and changes to `.github/`,
+`.claude/` and `scripts/` that ride along — an auto-merged action update included
+— reach the workflows that hold credentials within a week, without a further
+human step. The cooldowns and the strict gates into `main` lower that risk. They
+do not recognise a well-disguised malicious release. To turn it off, remove the
+`schedule` trigger.
+
+### Why the tag is pushed by an app
 
 **GitHub does not start a workflow from an event the built-in `GITHUB_TOKEN`
 created.** It is a recursion guard, it has no opt-out, and it is the single
-sharpest edge in this pipeline: `publish` pushes `vX.Y.Z`, `release.yml` listens
-on `push: tags`, and with the built-in token that push fires nothing at all.
+sharpest edge in this pipeline: with the built-in token the tag push fires
+nothing, and `release.yml` never runs.
 
 v0.1.0 was released that way and shows exactly what it costs. The image, the ghcr
 mirror and the tag were all correct — and there was no GitHub Release, no SBOM,
-no test report, and no housekeeping PR, with every job in the run green. Nothing
-reports this: the run that should have started simply does not exist.
+no test report, and no housekeeping PR, with every job in the run green.
 
-`publish`'s checkout therefore takes `RELEASE_PAT` when it is set, falling back
-to `GITHUB_TOKEN`. With the secret the release path completes on its own; without
-it, everything up to and including the tag still happens and `release.yml` has to
-be started by hand.
+The `tag` job therefore uses a one-hour token of the release app. There is no
+fallback: without the app the job fails visibly, and can be rerun once it works.
 
 ### Driving `release.yml` by hand
 
@@ -242,8 +320,8 @@ tagged commit, creates the Release with notes, test report and SBOM, and opens
 the housekeeping PR.
 
 It is safe to run more than once. `gh release view` guards creation, the asset
-uploads use `--clobber`, and `prepare-dev` exits early when `dev` is already
-prepared. Every step reads the *tag*, not the branch the button was pressed on —
+uploads use `--clobber`, and `prepare-dev` acts only for the tag at the tip of
+`main`. Every step reads the *tag*, not the branch the button was pressed on —
 which is why the "is this tag on main" check compares the checked-out commit
 rather than `github.sha`.
 
@@ -264,37 +342,71 @@ checklist.
 **Branch protection** on `main` and `dev`:
 
 - require a pull request before merging;
-- require these status checks — the names are the jobs' display names, and this
-  is the set actually configured today:
-  - `Format & Lint`
-  - `Tests (stable)` — **not** `Tests (beta)`, a non-blocking canary
-  - `MSRV (rust-version in Cargo.toml)` — **added by the 1.0 review; needs to be
-    added to the required set by hand**, like every entry here
-  - `Supply-Chain Security`
-  - `Code Coverage (≥ 80%)`
-  - `Semgrep SAST`
-  - `Trivy scan linux/amd64` · `Trivy scan linux/arm64`
-  - `Integration test linux/amd64` · `Integration test linux/arm64`
-- require branches to be up to date before merging;
+- require exactly **three** status checks, each a fan-in job that runs no build
+  and no test of its own:
+  - `Source gate` — `check`, `test`, `msrv`, `supply-chain`, `coverage`,
+    `reference`, `version-gate`
+  - `Image gate` — `build`, `scan`, `integration`, `updates`
+  - `Security gate` — `shellcheck`, `actionlint`, `semgrep`
+- require branches to be up to date before merging **on `main` only**. On `dev` it
+  would cost every open pull request a new pipeline run after each merge;
 - disallow force pushes and deletion.
 
-**The image jobs are required, deliberately.** It costs: they depend on `build`,
-so a documentation-only PR waits for two container builds, and an advisory
+**Why three names instead of eleven.** A check that is not in the required set
+is an *indicator*: it runs, it goes visibly red, and it stops nobody. Keeping
+that set in step with `ci.yml` by hand is the failure this replaces, and it had
+already happened here — `MSRV` ran on every pull request for a whole release
+without blocking one, and so did `Version gate`, `Telegraf reference & docs` and
+both `Updates module` legs. `Version gate` mattered most: the one-click release
+opens an **auto-merging** PR, and auto-merge waits only for required checks, so
+the check written to fail a bad release version was being bypassed by the very
+path it exists for.
+
+Each gate derives its verdict from its own `needs` — the same list the pipeline
+must maintain anyway to order itself. A job added to `needs` is covered the
+moment it is added, rather than the moment somebody remembers to edit a
+repository setting that is invisible from the code.
+
+Four consequences worth knowing before anyone changes this:
+
+- **The three gate names are a fixed surface.** `build` and `push` now depend on
+  their gate, and the ruleset names it, so the string appears in two places that
+  cannot see each other. Rename a required check and it never reports again —
+  and a check that never reports blocks every pull request indefinitely. This is
+  why the gates alone carry no `Source ·` / `Image ·` / `Security ·` prefix.
+- **`if: always()` on each gate is load-bearing.** Without it, a gate whose
+  dependency failed is *skipped* rather than failed — and a skipped required
+  check counts as satisfied. The gate would be green by absence in exactly the
+  case it exists for. It is also what makes the gate safe to depend on: a job
+  that can never be skipped always resolves to a real verdict, so `build` and
+  `push` are skipped precisely when their stage did not pass.
+- **`Tests (beta)` still does not block.** Its leg carries `continue-on-error`,
+  so it reports `success` to `needs` even when it fails. It stays a canary.
+- **`push` and `publish` are deliberately in no gate.** Both are `push`-only, so
+  on a pull request they report `skipped`, and the gates treat anything that is
+  not `success` as a failure.
+
+> **Changing the ruleset is a manual step, and its order matters.** The gate
+> jobs must exist and have reported once before they are made required — a
+> required check that never reports blocks every pull request indefinitely. The
+> old names must come out in the same edit, because the pull request that
+> renames them is itself blocked by them.
+
+**The image jobs are required, deliberately.** `Image gate` waits on `build`, so
+a documentation-only PR waits for two container builds, and an advisory
 published that morning against something in the image blocks a branch that never
 touched the image — that happened on 2026-08-06. The decision is that this is
 the right way round: a finding that blocks is a finding someone looks at, and
 the alternative lets a fixable CRITICAL reach `dev` and be caught one step
 later, at `publish`.
 
-Two jobs are **not** required and it is worth knowing which:
-
-- `Version gate` is required only transitively — `build` lists it in `needs`, so
-  an invalid release version fails `build`, and the required image checks then
-  never report. The effect is the same; the mechanism is worth understanding
-  before anyone "simplifies" it.
-- `ShellCheck` and `Actionlint` live in `security.yml` and gate nothing. They
-  run on every push and PR and go red visibly, but a PR can merge past them.
-  Adding them is a one-line ruleset change and probably worth doing.
+**Everything else that runs, blocks.** That is new: `ShellCheck` and
+`Actionlint` used to run on every push and PR and go visibly red while a PR
+merged straight past them, and they now block through `Security gate`.
+`Version gate` blocks through `Source gate` rather than by being listed in
+`build`'s `needs` — that transitive route is gone on purpose, because `build`
+names only the gate now, so there is one list of the source stage instead of two
+that can drift.
 
 **Enable "Allow auto-merge"** (Settings → General → Pull Requests). Both
 `dependabot-auto-merge.yml` and the release housekeeping PR queue their merges
@@ -308,13 +420,13 @@ method *not* enabled — which is why `main` does not share `dev`'s history for
 those two releases. With merge commits disabled the release PR is still opened,
 but auto-merge warns and you merge it by hand.
 
-**Enable "Allow GitHub Actions to create and approve pull requests"** (Settings
-→ Actions → General → Workflow permissions). Without it the API refuses with
-*"GitHub Actions is not permitted to create or approve pull requests"*, and two
-things stop working: `auto-pr.yml` cannot open its draft PR, and the
-post-release housekeeping PR cannot be opened. Both now warn instead of failing
-— the branch is pushed either way, so nothing is lost and you open the PR by
-hand. The setting is off by default on new repositories.
+**Turn "Allow GitHub Actions to create and approve pull requests" off**
+(Settings → Actions → General → Workflow permissions). A workflow that may open
+a pull request may also *approve* one, the day a ruleset asks for a review.
+Nothing needs it: the release and housekeeping PRs are opened by the release app.
+
+**Allow only the listed actions** (same page): GitHub's own, and each third-party
+action by name. A workflow that uses a new one fails until it is added there.
 
 **Repository variables**
 
@@ -322,41 +434,40 @@ hand. The setting is off by default on new repositories.
 |---|---|---|
 | `DOCKERHUB_USERNAME` | the Docker Hub account owning `<user>/muninn` | `push`, `publish`, the ghcr mirror |
 
-**Secrets**
+### Where the secrets live
 
-| Name | Needed for | Consequence if absent |
-|---|---|---|
-| `DOCKERHUB_TOKEN` | pushing the image | `push` fails with a message naming it; nothing is published |
-| `RELEASE_PAT` | the release tag push, the release-dispatch PR, and the post-release housekeeping PR | **`release.yml` never runs** — the tag is pushed by `GITHUB_TOKEN`, which starts no workflow, so there is no GitHub Release, SBOM or test report until you [drive it by hand](#driving-releaseyml-by-hand). The two PRs are still opened, but CI does not trigger on them and auto-merge hangs |
+In environments, never at repository level. A repository secret is readable by a
+run from **any** branch, with that branch's copy of the workflow, so whoever can
+push a branch could push one that prints it. An environment admits named refs.
 
-| `GPG_PRIVATE_KEY` | signing the commits `release.yml` and `release-dispatch.yml` create | those jobs fail with a message naming the secret. Without it the commits are unsigned, and both branch rulesets carry `required_signatures` — the pull request opens, every check goes green, and the merge button stays blocked with nothing failing |
-| `GPG_PASSPHRASE` | only if the signing key has one | gpg cannot use the key |
+| Environment | Admits | Secret | Variable | Used by |
+|---|---|---|---|---|
+| `registry` | branches `dev`, `main` | `DOCKERHUB_TOKEN` | – | `push`, `publish` |
+| `release-tag` | branch `main` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `tag` |
+| `release` | branch `main`, **tag** `v*.*.*` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `release-dispatch.yml`, `prepare-dev` |
+| `maintenance` | branch `main` | `MAINTENANCE_APP_PRIVATE_KEY` | `MAINTENANCE_APP_CLIENT_ID` | `lockfile-maintenance.yml`, `tool-pins.yml` |
 
-**The signing key.** Generate one **for CI**, not a copy of a personal key: if it
-leaks, revoking a dedicated key costs nothing, and a personal one costs
-everything it ever signed. No passphrase is the normal choice — the private key
-is already a secret, and a passphrase beside it in the same secret store adds no
-layer.
-
-```bash
-gpg --batch --quick-generate-key "<name> <email>" ed25519 sign never
-gpg --armor --export-secret-keys <email>   # -> the GPG_PRIVATE_KEY secret
-gpg --armor --export <email>               # -> GitHub, Settings -> SSH and GPG keys
-```
-
-The email has to be **verified on the GitHub account** that holds the public key,
-or the signature is valid and GitHub still labels the commit *Unverified*. The
-workflows read the name and email out of the key's UID rather than hard-coding
-them, so whichever identity you pick is the one that signs — but that identity
-and the account must agree.
+The two GitHub Apps are named in
+[`.github/pipeline-profile.yml`](../.github/pipeline-profile.yml). Each is
+installed on this repository only, with Contents and Pull requests: write. The
+release app's key is stored **twice**, so rotating it is two updates.
 
 `GITHUB_TOKEN` is built in and needs no setup. It carries the ghcr mirror
-(`packages: write`), the git tag (`contents: write`) and the SARIF uploads
+(`packages: write`), the GitHub Release (`contents: write`) and the SARIF uploads
 (`security-events: write`).
 
-A Docker Hub **access token**, not the account password: scope it to
-Read/Write/Delete on this repository. Delete is required — `publish` removes the
-two `staging-*` tags once the multi-arch manifest points at their digests.
+A Docker Hub **access token**, not the account password, with Read, Write and
+Delete. Delete is required — `publish` removes the two `staging-*` tags once the
+multi-arch manifest points at their digests. Create one for this pipeline alone,
+so that it can be revoked without breaking anything else.
+
+**That token cannot be limited to this image.** A Docker Hub personal access
+token reaches every repository of the account; limiting one to named repositories
+takes an organization access token, which needs a paid organization plan. Whoever
+stole this token could therefore overwrite or delete the account's other images
+too. What limits the risk: the token exists only in the `registry` environment,
+never in a pull-request run, and an image pushed with a stolen token carries no
+provenance from this repository, so `gh attestation verify` rejects it.
 
 **Why Docker Hub is primary and ghcr is the mirror.** The image is pushed to
 Docker Hub by digest from the scanned tarball, and `skopeo copy --all` then
@@ -366,18 +477,22 @@ push path to keep correct. This settles [O2](risks.md), which had left the
 question open in favour of a ghcr-only setup needing no secrets.
 
 **Permissions.** Least privilege per job. The default is `contents: read`;
-`publish` needs `contents: write` for the tag and `packages: write` for the
-registry; `scan` needs `security-events: write` for SARIF upload.
+`publish` needs `packages: write` for ghcr; `attest` needs `id-token: write` and
+`attestations: write`, in a job of its own; `scan` needs `security-events: write` for SARIF upload.
 
 ## Dependencies
 
 **Dependabot** for Cargo crates, GitHub Actions and the Dockerfile's base
-images, weekly, one grouped PR per ecosystem. Actions are pinned by commit SHA,
-and Dependabot updates the SHA while keeping the version comment.
+images, in grouped PRs: crates and base images weekly, actions monthly. Actions
+are pinned by commit SHA, and Dependabot updates the SHA while keeping the
+version comment.
 
 `dependabot-auto-merge.yml` queues patch and minor bumps for auto-merge once the
 required checks pass. A major stays open for review — a green suite does not
-prove a major has no breaking runtime behaviour the tests miss. A 3-day cooldown
+prove a major has no breaking runtime behaviour the tests miss. So does every
+third-party action, whatever its semver step, because an action runs inside the
+jobs that hold credentials; only GitHub's own actions are queued. The rules are
+in [`workflows.md`](workflows.md). A 3-day cooldown
 applies to version updates and not to security updates, so a CVE fix is never
 delayed by it.
 
@@ -386,9 +501,13 @@ so bumping it is a manual change to a version string and two checksums in the
 Dockerfile, plus the same version in `ci.yml` — deliberately visible in a diff
 rather than automatic, and the `reference` job fails if the two disagree.
 
-Two other things it does not update, both deliberate: `container:` references,
-so the pinned Semgrep image needs a manual bump (acceptable — the rules are
-fetched at scan time, so a pinned image still scans with current rules), and the
+**Transitive crates** come from `lockfile-maintenance.yml`, a weekly `cargo update`
+that waits three days, is checked again for advisories and yanked crates, and then
+merges without a human. No gate recognises a well-disguised malicious release;
+the wait only buys the time in which one is usually found.
+
+Two other things Dependabot does not update: the tools in
+[`.github/tool-pins.env`](#tool-pins), and — deliberately — the
 InfluxDB and Prometheus images in `docker-compose.integration.yml`, which are
 test scaffolding whose silent bump would change what the stack test means.
 

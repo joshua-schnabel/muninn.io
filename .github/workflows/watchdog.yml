@@ -1,0 +1,63 @@
+name: Watchdog
+
+# Once a day, everything that needs the maintainer, in one issue — and nothing
+# when nothing does. scripts/watchdog.sh has the list of checks and the reason
+# for each.
+#
+# It runs after the other daily workflows (advisories.yml, image-scan.yml, the
+# lockfile cooldown), so their results of the same morning are in.
+#
+# The token reads Actions, pull requests and contents, and writes issues —
+# nothing else. Only GitHub's checkout and this repository's own script run
+# with it, from `main`, because scheduled workflows always run from the default
+# branch; a pull request cannot change what this job executes. The issue is
+# created with GITHUB_TOKEN on purpose: it must start no workflow.
+on:
+  schedule:
+    - cron: "37 7 * * *"   # daily, after the morning's scheduled runs
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    name: Report what needs attention
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check, then open, update or close the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/watchdog.sh
+
+      # The script cannot report its own failure, and a stale issue looks like
+      # a quiet week. Fixed text only, from the same token.
+      - name: Report that the watchdog itself failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          text="The watchdog run itself failed, so this issue may be out of date: $RUN_URL"
+          issue=$(gh issue list --label watchdog --state open --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$text"
+          else
+            gh label create watchdog --force --color B60205 --description "Opened and closed by watchdog.yml" > /dev/null
+            gh issue create --title "Watchdog: the pipeline needs attention" --label watchdog \
+              --assignee "$GITHUB_REPOSITORY_OWNER" --body "$text"
+          fi

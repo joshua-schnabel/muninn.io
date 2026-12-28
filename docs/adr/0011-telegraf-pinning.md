@@ -18,12 +18,12 @@ download the release tarball and verify its checksum.
 Download the release tarball from `dl.influxdata.com` at an explicit version and
 verify it against the checksum recorded here, per architecture.
 
-**Telegraf 1.39.2** (released 2026-07-20):
+**Telegraf 1.41.0** (released 2026-12-14):
 
 | Architecture | SHA-256 |
 |---|---|
-| `linux_amd64` | `3ecf733bec389b8a0e1072f134ce379d79efe0d3caf984c164bd4cfc515a86d6` |
-| `linux_arm64` | `7626df978e86b4788aed477f7acb4528ff517b506c721f1bd4c9ac77464a93e5` |
+| `linux_amd64` | `8e10ad9f5e9fec08050bdefb435fb34618cc86fde6d0fabb0eae1ace3192ccdd` |
+| `linux_arm64` | `c7cc404ac022246f6a1d02b697954013a902366296943237b828b286602e1b5c` |
 
 Upstream publishes these as `<tarball>.DIGESTS`, in `sha256sum -c` format. The
 build fails on a mismatch — it does not warn and continue.

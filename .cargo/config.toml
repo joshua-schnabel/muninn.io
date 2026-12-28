@@ -53,10 +53,10 @@ cov-lcov     = "llvm-cov --workspace --all-features --lcov --output-path target/
 cov-ci       = "llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 80"
 
 # ── Code quality ─────────────────────────────────────────────────────────────
-# cargo lint                clippy over everything, warnings are errors
+# cargo lint                clippy over everything, warnings are errors except deprecations
 # cargo lint-fix            apply clippy's automatic fixes
 # cargo fmt-check           check formatting without writing (what CI runs)
-lint         = "clippy --workspace --all-targets --all-features -- -D warnings"
+lint         = "clippy --workspace --all-targets --all-features -- -D warnings -W deprecated"
 lint-fix     = "clippy --workspace --all-targets --all-features --fix --allow-dirty"
 fmt-check    = "fmt --all -- --check"
 

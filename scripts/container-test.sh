@@ -118,7 +118,7 @@ else
     fail "no cpu_usage_idle on :9273 within 30s"
 fi
 
-if curl -sf http://localhost:18080/metrics | grep -q 'muninn_telegraf_running 1'; then
+if curl -sf http://localhost:18080/metrics | grep 'muninn_telegraf_running 1' >/dev/null; then
     pass "muninn serves its own metrics on the health port"
 else
     fail "muninn_telegraf_running missing from :8080/metrics"
