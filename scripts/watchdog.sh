@@ -13,6 +13,7 @@
 # Checked, each a line in the issue:
 #   - an update PR (Dependabot, the lockfile, the tool pins) open longer
 #     than STALE_DAYS
+#   - a security update PR open longer than a day
 #   - the newest push or dispatch run of CI or Security on `dev` or `main` not
 #     green
 #   - the newest run of a scheduled or release workflow failed — among them
@@ -62,12 +63,14 @@ days_ago() { date -u -d "@$(( now - $1 * 86400 ))" +%Y-%m-%dT%H:%M:%SZ; }
 # blocked for three days on a hung advisory fetch before anyone looked.
 gh pr list --repo "$repo" --state open --limit 100 \
     --json number,headRefName,baseRefName,createdAt,isCrossRepository \
-  | jq -r --arg stale "$(days_ago "$STALE_DAYS")" --arg release "$(days_ago 2)" '
+  | jq -r --arg stale "$(days_ago "$STALE_DAYS")" --arg release "$(days_ago 2)" --arg fix "$(days_ago 1)" '
       .[] | select(.isCrossRepository | not)
           | if (.headRefName | startswith("release/")) and .baseRefName == "main"
               then select(.createdAt < $release) | "release\t\(.number)\t\(.createdAt[:10])"
             elif (.headRefName | startswith("release/")) and .baseRefName == "dev"
               then select(.createdAt < $release) | "housekeeping\t\(.number)\t\(.createdAt[:10])"
+            elif .headRefName == "maintenance/security"
+              then select(.createdAt < $fix) | "security\t\(.number)\t\(.createdAt[:10])"
             elif (.headRefName | startswith("dependabot/")) or .headRefName == "maintenance/lockfile"
                  or .headRefName == "maintenance/tool-pins"
               then select(.createdAt < $stale) | "update\t\(.number)\t\(.createdAt[:10])"
@@ -77,6 +80,8 @@ gh pr list --repo "$repo" --state open --limit 100 \
         add "pr-$number" "Release PR #$number has been open since $since — its checks probably failed."
       elif [ "$kind" = housekeeping ]; then
         add "pr-$number" "Housekeeping PR #$number into dev has been open since $since — its checks probably failed."
+      elif [ "$kind" = security ]; then
+        add "pr-$number" "Security update PR #$number has been open since $since — a gate rejects it, or it conflicts."
       else
         add "pr-$number" "Update PR #$number has been open since $since."
       fi
@@ -118,7 +123,7 @@ done
 
 # Scheduled and release workflows: their newest run, whatever started it.
 for workflow in advisories.yml image-scan.yml lockfile-maintenance.yml tool-pins.yml dev-catchup.yml \
-                release.yml release-dispatch.yml; do
+                security-updates.yml security-release.yml release.yml release-dispatch.yml; do
   newest "$workflow" 'true' \
     | while IFS=$'\t' read -r conclusion url date; do
         case $conclusion in

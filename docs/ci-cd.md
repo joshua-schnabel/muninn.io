@@ -288,7 +288,8 @@ the last release only in `Cargo.lock` or the Dockerfile's `FROM` lines — besid
 documentation, `.github/`, `.claude/` and `scripts/`, which do not ship — and is
 green, `scripts/auto-release-check.sh` writes the changelog entry and a patch
 release goes out by itself. Anything else, a Telegraf bump included, waits for
-you, and the run says what it waited for.
+you, and the run says what it waited for. The same release starts on any day when
+`dev` fixes a known vulnerability that the published image still has.
 
 **Accepted with the pipeline standard, December 2026:** dependency code reaches
 the published image without anyone having read it, and changes to `.github/`,
@@ -444,8 +445,8 @@ push a branch could push one that prints it. An environment admits named refs.
 |---|---|---|---|---|
 | `registry` | branches `dev`, `main` | `DOCKERHUB_TOKEN` | – | `push`, `publish` |
 | `release-tag` | branch `main` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `tag` |
-| `release` | branch `main`, **tag** `v*.*.*` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `release-dispatch.yml`, `prepare-dev` |
-| `maintenance` | branch `main` | `MAINTENANCE_APP_PRIVATE_KEY` | `MAINTENANCE_APP_CLIENT_ID` | `lockfile-maintenance.yml`, `tool-pins.yml` |
+| `release` | branch `main`, **tag** `v*.*.*` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `release-dispatch.yml` (also when `security-release.yml` calls it), `prepare-dev` |
+| `maintenance` | branch `main` | `MAINTENANCE_APP_PRIVATE_KEY` | `MAINTENANCE_APP_CLIENT_ID` | `lockfile-maintenance.yml`, `security-updates.yml`, `tool-pins.yml` |
 
 The two GitHub Apps are named in
 [`.github/pipeline-profile.yml`](../.github/pipeline-profile.yml). Each is
@@ -509,6 +510,12 @@ rather than automatic, and the `reference` job fails if the two disagree.
 **Transitive crates** come from `lockfile-maintenance.yml`, a weekly `cargo update`
 that takes only releases at least 48 hours old and merges without a human. No gate recognises a well-disguised malicious release;
 the wait only buys the time in which one is usually found.
+
+**A known vulnerability** does not wait for the week. `security-updates.yml` looks
+every 12 hours and moves what is affected, a critical fix at once and any other
+once it is 48 hours old. `security-release.yml` then starts the patch release
+without waiting for Friday. Both are described in
+[`workflows.md`](workflows.md#security-updatesyml--repairing-what-a-scan-reports).
 
 Two other things Dependabot does not update: the tools in
 [`.github/tool-pins.env`](#tool-pins), and — deliberately — the

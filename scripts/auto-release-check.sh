@@ -25,7 +25,8 @@
 # If they hold, a "Dependencies updated" entry listing what moved is added
 # under `## [Unreleased]` / `### Changed` in CHANGELOG.md, and `due=true` is
 # written to $GITHUB_OUTPUT. Otherwise the reason is printed and `due=false`.
-# Not releasing is the normal outcome, not an error.
+# Not releasing is the normal outcome, not an error. If 2. is the reason,
+# `held=true` is written as well: security-release.yml reports that.
 #
 # Usage: scripts/auto-release-check.sh
 #   Run in a checkout of `dev` with tags and history (fetch-depth 0).
@@ -37,6 +38,8 @@ export LC_ALL=C
 
 out=${GITHUB_OUTPUT:-/dev/stdout}
 skip() { echo "No automatic release: $*"; echo "due=false" >> "$out"; exit 0; }
+# As opposed to a skip that resolves itself: only the maintainer can go on.
+hold() { echo "held=true" >> "$out"; skip "$@"; }
 
 # Use the same ordering as the release gate, including prerelease precedence.
 tags=$(git tag -l 'v*')
@@ -51,14 +54,14 @@ grep -qxE 'Cargo\.lock|Dockerfile' <<< "$changed" \
 held=$(grep -vxE 'Cargo\.lock|Dockerfile|CHANGELOG\.md|[^/]*\.md|docs/.*|\.github/.*|\.claude/.*|scripts/.*' \
          <<< "$changed" || true)
 if [ -n "$held" ]; then
-  skip "these wait for the maintainer: $(tr '\n' ' ' <<< "$held")"
+  hold "these wait for the maintainer: $(tr '\n' ' ' <<< "$held")"
 fi
 # In the Dockerfile, only base images may move. Headers are `--- a/` and
 # `+++ b/`; every other changed line has to be a FROM line.
 dockerfile_other=$(git diff --no-renames "$last" HEAD -- Dockerfile \
                      | grep -E '^[-+]' | grep -vE '^(\+\+\+ b/|--- a/)' | grep -cvE '^[-+]FROM ' || true)
 [ "$dockerfile_other" = 0 ] \
-  || skip "the Dockerfile changed beyond its FROM lines since $last"
+  || hold "the Dockerfile changed beyond its FROM lines since $last"
 
 # A release already under way is not started twice: the same version would
 # be computed again, and its branch and PR already exist.

@@ -21,6 +21,10 @@ name: Dev catch-up
 # merge (dependabot-auto-merge.yml). Nothing on GitHub happens when a release
 # turns 48 hours old, so that workflow would never run again by itself.
 #
+# The third step starts security-release.yml for a green `dev` commit whose
+# dependencies differ from `main`, so that a security fix does not wait for
+# Friday.
+#
 # Scheduled workflows run from the default branch's copy of this file, so the
 # schedule takes effect once this file has reached `main`.
 
@@ -111,3 +115,39 @@ jobs:
               gh api -X POST "repos/$REPO/actions/runs/$id/rerun" --silent
             fi
           done
+
+      # Once per commit: the run carries the commit in its name.
+      - name: Ask whether a green dev head fixes a known vulnerability
+        if: "!cancelled()"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$REPO/commits/dev" --jq .sha)
+          moved=false
+          for file in Cargo.lock Dockerfile; do
+            dev=$(gh api "repos/$REPO/contents/$file?ref=$sha" --jq .sha)
+            main=$(gh api "repos/$REPO/contents/$file?ref=main" --jq .sha)
+            [ "$dev" = "$main" ] || moved=true
+          done
+          if [ "$moved" = false ]; then
+            echo "dev and main have the same dependencies."
+            exit 0
+          fi
+          for wf in ci.yml security.yml; do
+            result=$(gh api "repos/$REPO/actions/workflows/$wf/runs?head_sha=$sha&per_page=100" \
+              --jq '[.workflow_runs[] | select(.head_branch == "dev" and (.event == "push" or .event == "workflow_dispatch"))]
+                    | max_by(.run_number) | .conclusion // "none yet"')
+            if [ "$result" != success ]; then
+              echo "$wf on $sha: $result."
+              exit 0
+            fi
+          done
+          seen=$(gh run list --repo "$REPO" --workflow security-release.yml --limit 100 --json displayTitle \
+            --jq "[.[] | select(.displayTitle == \"Security release for $sha\")] | length")
+          if [ "$seen" -gt 0 ]; then
+            echo "$sha has been looked at."
+          else
+            gh workflow run security-release.yml --repo "$REPO" --ref main -f dev_commit="$sha"
+          fi
