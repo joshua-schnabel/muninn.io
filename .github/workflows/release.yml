@@ -123,11 +123,11 @@ jobs:
           ref: refs/tags/${{ needs.resolve.outputs.tag }}
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           components: llvm-tools-preview
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # The pin is read from the tag's own .github/tool-pins.env, so the report
       # is built with the tools that release was tested with. A tag from before
       # that file existed (v1.0.0 and older) has no pin to read, and this job fails for it — re-running such a release needs
