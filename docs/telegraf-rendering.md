@@ -59,7 +59,8 @@ Telegraf's `CONFIGURATION.md`:
 This is TOML semantics, not a Telegraf quirk: once `[inputs.disk.tagdrop]` opens,
 every following key belongs to that table.
 
-**Validation does not catch the mistake.** Measured against Telegraf 1.39.2:
+**Validation does not catch the mistake.** Measured in August 2026 against
+Telegraf 1.39.2:
 
 | | `telegraf config check` | disk metrics | of which `fstype=tmpfs` |
 |---|---|---|---|
@@ -125,13 +126,14 @@ redacts by default; its output is safe to paste into an issue.
 `docs/reference/telegraf.reference.conf` is what the renderer produces for
 `config/muninn.example.yaml`.
 
-It began as a hand-written target, verified against Telegraf 1.39.2 before any
+It began as a hand-written target, verified in August 2026 against Telegraf 1.39.2 before any
 renderer existed, so the first renderer commit had a correct goal rather than a
 plausible one. It is now regenerated from the renderer itself and re-verified:
 
 ```bash
 muninn --config config/muninn.example.yaml render-config > docs/reference/telegraf.reference.conf
-docker run --rm -v "$PWD/docs/reference:/ref:ro" telegraf:1.41.0 \
+V=$(sed -n 's/^ARG TELEGRAF_VERSION=//p' Dockerfile)
+docker run --rm -v "$PWD/docs/reference:/ref:ro" "telegraf:$V" \
   telegraf config check --strict-env-handling --config /ref/telegraf.reference.conf
 ```
 

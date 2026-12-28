@@ -237,11 +237,11 @@ line_for() { # output  container_name
 # of this suite reported I3 and I4 red against a module that was answering
 # correctly.
 verdict_is() { # output  container_name  0|1
-    echo "$1" | grep -q "container_name=$2,[^ ]* update_available=$3i"
+    grep -q "container_name=$2,[^ ]* update_available=$3i" <<<"$1"
 }
 
 has_verdict() { # output  container_name
-    echo "$1" | grep -q "container_name=$2,[^ ]* update_available="
+    grep -q "container_name=$2,[^ ]* update_available=" <<<"$1"
 }
 
 # The reason tag out of an influx line, for a message.
@@ -358,8 +358,8 @@ I1() { # a daemon that is not there is reported, not crashed into
         --endpoint tcp://127.0.0.1:1 --timeout-secs 2 2>/dev/null); rc=$?
     if [ "$rc" != 0 ]; then
         fail I1 "image-check must exit 0 even when the daemon is unreachable (got $rc)"
-    elif echo "$out" | grep -q 'muninn_image_updates,status=error,reason=docker_unreachable' \
-         && ! echo "$out" | grep -q 'muninn_container_image_updates'; then
+    elif grep -q 'muninn_image_updates,status=error,reason=docker_unreachable' <<<"$out" \
+         && ! grep -q 'muninn_container_image_updates' <<<"$out"; then
         pass I1 "an unreachable daemon reports check_success=0 and no container lines"
     else
         fail I1 "expected reason=docker_unreachable with no container lines, got: $out"
@@ -370,7 +370,7 @@ I2() { # a typo in the endpoint is data, not a panic
     local out
     out=$(docker run --rm "$IMAGE" image-check \
         --endpoint /var/run/docker.sock 2>/dev/null)
-    if echo "$out" | grep -q 'reason=invalid_endpoint'; then
+    if grep -q 'reason=invalid_endpoint' <<<"$out"; then
         pass I2 "an endpoint with no scheme reports invalid_endpoint"
     else
         fail I2 "expected reason=invalid_endpoint, got: $out"
@@ -442,7 +442,7 @@ I5() { # an image that exists only locally is never reported as "up to date"
     line=$(line_for "$out" "${PREFIX}-c-local")
 
     if [ "$(field "$line" check_success)" = 0 ] \
-       && echo "$line" | grep -qE 'reason=(no_repo_digest|distribution_query_failed)' \
+       && grep -qE 'reason=(no_repo_digest|distribution_query_failed)' <<<"$line" \
        && ! has_verdict "$out" "${PREFIX}-c-local"; then
         pass I5 "an image that only exists locally reports a reason and NO verdict \
 ($(echo "$line" | sed -n 's/.*reason=\([a-z_]*\).*/\1/p'))"
@@ -464,7 +464,7 @@ I6() { # a digest-pinned container has no tag for anything to appear under
     local out line
     out=$(check --include "${PREFIX}-c-pinned")
     line=$(line_for "$out" "${PREFIX}-c-pinned")
-    if echo "$line" | grep -q 'reason=digest_pinned_reference'; then
+    if grep -q 'reason=digest_pinned_reference' <<<"$line"; then
         pass I6 "a container pinned to a digest reports digest_pinned_reference"
     else
         fail I6 "expected digest_pinned_reference, got: $out"
@@ -484,7 +484,7 @@ I7() { # the regression cell for repository normalisation
     out=$(check --include "${PREFIX}-c-fq")
     line=$(line_for "$out" "${PREFIX}-c-fq")
 
-    if echo "$line" | grep -q 'reason=no_matching_repo_digest'; then
+    if grep -q 'reason=no_matching_repo_digest' <<<"$line"; then
         fail I7 "a fully qualified Docker Hub reference was not normalised: $line"
     elif [ "$(field "$line" check_success)" = 1 ]; then
         pass I7 "docker.io/library/${OLD_TAG} is judged, not dismissed as a different repository"
@@ -500,8 +500,8 @@ I8() { # include and exclude decide what is even asked about
 
     local out
     out=$(check --include "${PREFIX}-c-*" --exclude "${PREFIX}-c-out")
-    if echo "$out" | grep -q "container_name=${PREFIX}-c-in" \
-       && ! echo "$out" | grep -q "container_name=${PREFIX}-c-out"; then
+    if grep -q "container_name=${PREFIX}-c-in" <<<"$out" \
+       && ! grep -q "container_name=${PREFIX}-c-out" <<<"$out"; then
         pass I8 "an exclude pattern removes a container from an included set"
     else
         fail I8 "expected c-in present and c-out absent, got: $out"
@@ -519,9 +519,9 @@ I9() { # an exhausted budget reports the containers it did not reach
     # The daemon-level check still succeeded — the containers were listed. What
     # failed is per container, which is the whole point: Telegraf killing the
     # helper would have produced no line at all.
-    if echo "$out" | grep -q 'muninn_image_updates,status=ok' \
-       && echo "$line" | grep -q 'reason=budget_exceeded' \
-       && ! echo "$out" | grep -q 'update_available'; then
+    if grep -q 'muninn_image_updates,status=ok' <<<"$out" \
+       && grep -q 'reason=budget_exceeded' <<<"$line" \
+       && ! grep -q 'update_available' <<<"$out"; then
         pass I9 "a container not reached within the budget is reported, not silently dropped"
     else
         fail I9 "expected reason=budget_exceeded with no verdict, got: $out"
@@ -587,7 +587,7 @@ YAML
     local d1=$(( SECONDS + 60 )) checked=0
     while [ "$SECONDS" -lt "$d1" ]; do
         curl -sf http://localhost:18082/metrics 2>/dev/null \
-            | grep -q 'muninn_module_check_success{module="image_updates"} 1' && { checked=1; break; }
+            | grep 'muninn_module_check_success{module="image_updates"} 1' >/dev/null && { checked=1; break; }
         sleep 1
     done
     if [ "$checked" != 1 ]; then
@@ -670,7 +670,7 @@ I12() { # a credential the registry rejects must never produce a healthy value
     line=$(line_for "$out" "${PREFIX}-c-401")
     clear_auth_config
 
-    if [ "$(field "$line" check_success)" = 0 ]        && echo "$line" | grep -q 'reason='        && ! has_verdict "$out" "${PREFIX}-c-401"; then
+    if [ "$(field "$line" check_success)" = 0 ]        && grep -q 'reason=' <<<"$line"        && ! has_verdict "$out" "${PREFIX}-c-401"; then
         pass I12 "a rejected credential reports a reason and NO verdict ($(reason_of "$line"))"
     else
         fail I12 "expected check_success=0 with a reason and no verdict, got: $out"
@@ -702,7 +702,7 @@ I13() { # authenticated, but the repository is not there
     line=$(line_for "$out" "${PREFIX}-c-404")
     clear_auth_config
 
-    if [ "$(field "$line" check_success)" = 0 ]        && echo "$line" | grep -q 'reason='        && ! has_verdict "$out" "${PREFIX}-c-404"; then
+    if [ "$(field "$line" check_success)" = 0 ]        && grep -q 'reason=' <<<"$line"        && ! has_verdict "$out" "${PREFIX}-c-404"; then
         pass I13 "a repository the registry does not have reports a reason and NO verdict ($(reason_of "$line"))"
     else
         fail I13 "expected check_success=0 with a reason and no verdict, got: $out"

@@ -54,7 +54,7 @@ cargo fmt --all -- --check
 cargo lint          # clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 cargo t-all         # test --workspace
 cargo audit-all     # deny check
-cargo cov-ci        # coverage, ≥80% workspace lines
+cargo cov-ci        # coverage gate over the workspace's lines
 ```
 
 CI enforces every one of these on every PR, and adds the image build, the Trivy

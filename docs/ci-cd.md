@@ -4,11 +4,6 @@
 > page describes what they do and lists the settings a maintainer still has to
 > apply by hand — the pipeline cannot configure its own branch protection or
 > create its own credentials.
->
-> **Before the first push to `dev` after this lands**, add the two Docker Hub
-> settings in [Repository settings](#repository-settings--maintainer-by-hand).
-> Without them `push` fails with a message naming them, and nothing is
-> published.
 
 ## Pipeline shape
 
@@ -88,7 +83,7 @@ names deliberately carry no prefix; see "Repository settings" below.
 | `check` | The version-ordering tests, `cargo fmt --check`, `cargo clippy -D warnings -W deprecated` | any warning except a deprecation |
 | `test` | `cargo test --workspace --locked` on stable and beta | stable only — beta is a non-blocking canary for the next compiler |
 | `supply-chain` | `cargo deny check`, retried if the advisory-database fetch hangs | disallowed licences, banned crates, unknown registries; advisories by [gate mode](#the-two-gate-modes) |
-| `coverage` | `cargo llvm-cov --fail-under-lines 80` | under 80 % workspace lines |
+| `coverage` | `cargo llvm-cov --fail-under-lines` | workspace line coverage under the floor |
 | `reference` | `scripts/verify-design-package.sh` (checks 2–7) | the pinned Telegraf rejecting the reference config, a documented plugin option that does not exist, a checksum mismatch, a broken doc link |
 | `version-gate` | CHANGELOG version is valid SemVer and greater than the last tag | invalid or non-successor version |
 | `build` | Docker build per architecture into `image.tar` | build failure, Telegraf checksum mismatch |

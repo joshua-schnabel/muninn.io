@@ -18,16 +18,6 @@ gate's authority — the next version is cut by naming it there and opening a
 `dev → main` pull request, and the pipeline tags the release from it.
 [`releasing.md`](releasing.md) is the runbook.
 
-**The staging-tag cleanup may still be failing, and a green run does not tell
-you.** The `publish` job's Docker Hub `DELETE` was reported returning `HTTP 403`,
-leaving `staging-linux-amd64` and `staging-linux-arm64` behind on every run. The
-step is deliberately best-effort and exits zero whatever the status, so the
-pipeline stays green either way — which means this is not something CI will
-report resolved. Check the tag list on Docker Hub; if they are still there, the
-`DOCKERHUB_TOKEN` needs the **Delete** scope, which
-[`ci-cd.md`](ci-cd.md#repository-settings--maintainer-by-hand) already
-specifies.
-
 ## Next
 
 **Validate the Ubuntu security classification against `apt-check`.** The

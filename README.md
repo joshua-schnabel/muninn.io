@@ -8,7 +8,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/muninn.io/ci.yml?branch=dev&label=CI&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/actions/workflows/ci.yml)
 [![Security](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/muninn.io/security.yml?branch=dev&label=security&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/actions/workflows/security.yml)
-[![Coverage](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/muninn.io/ci.yml?branch=dev&label=coverage%20%E2%89%A5%2080%25&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/muninn.io/ci.yml?branch=dev&label=coverage%20gate&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/joshua-schnabel/muninn.io?logo=github&logoColor=white)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/joshua-schnabel/muninn.io?logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/issues)
 [![Last commit](https://img.shields.io/github/last-commit/joshua-schnabel/muninn.io/dev?label=last%20change&logo=github&logoColor=white)](https://github.com/joshua-schnabel/muninn.io/commits/dev)  
@@ -197,7 +197,7 @@ cargo t-all         # every test in the workspace
 cargo lint          # clippy --all-targets --all-features -- -D warnings -W deprecated
 cargo fmt-check     # formatting, as CI checks it
 cargo audit-all     # cargo-deny: advisories, licences, bans, sources
-cargo cov-ci        # coverage gate, >= 80 % workspace lines
+cargo cov-ci        # coverage gate over the workspace's lines
 ```
 
 The system suites need the image (`docker build -t muninn:dev .`):

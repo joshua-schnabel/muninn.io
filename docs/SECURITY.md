@@ -114,7 +114,8 @@ Only the latest release receives fixes.
 ## Disclosure
 
 Coordinated. A fix is released first, then an advisory naming the affected
-versions. Credit is given unless you prefer otherwise.
+versions. Credit is given unless you prefer otherwise. Until that release, an
+unfixed critical or high finding is not named in a commit, pull request or issue.
 
 ## Related
 

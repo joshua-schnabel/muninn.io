@@ -4,9 +4,9 @@
 # No workflow reads it. Everything here is public information: names, never
 # secrets. The format is specified in pipeline-template's standard/profile.md.
 
-# The commit of pipeline-template this project was last audited against. No
-# audit has run yet; adoption started from commit 319e1f4.
-standard: "none"
+# The commit of pipeline-template this project was last audited against, on
+# 2026-12-28.
+standard: "319e1f44a40acd9da997bb79c87e1ea6617b14f1"
 
 image:
   name: "muninn"
@@ -41,4 +41,7 @@ docs:
 
 # Deliberate deviations from the standard. An audit reports these as N/A with
 # the reason instead of FAIL.
-deviations: []
+deviations:
+  - id: DOC-07
+    reason: "README.md, AGENTS.md and docs/CONTRIBUTING.md name the current release. scripts/set-workspace-version.sh stamps all three with every release, and check 8 of scripts/verify-design-package.sh fails when one drifts."
+    decided: "2026-12-28"
