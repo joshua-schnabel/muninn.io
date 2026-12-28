@@ -52,7 +52,7 @@ RUN set -eux; \
 # Pinned to the MSRV in Cargo.toml. CI runs floating stable, so a dependency
 # that raises the MSRV leaves CI green while *this* fails — which is the point:
 # the image is the real gate.
-FROM rust:1.97-slim@sha256:8e8cf8f7fd54a2d23d5a743b3a03f56e26b6c774276c33fa0595111704ebb15c AS builder
+FROM rust:1.100-slim@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS builder
 
 WORKDIR /build
 
