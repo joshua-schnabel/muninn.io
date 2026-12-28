@@ -136,17 +136,18 @@ strict, so nothing ships with a known finding nobody has argued for.
   and the image scan treats every finding as new.
 - **Bans, licences and sources block in both modes.** A change can always fix
   what it adds there.
-- **The residual:** until the daily scans of the pipeline standard are in place,
-  a finding already on `dev` is visible only as a warning in a run and in the
-  Security tab. Nothing notifies anybody before the release pull request.
+- **What is only a warning here is reported elsewhere.** `advisories.yml` and
+  `image-scan.yml` check `dev` every day and turn red, and the
+  [watchdog](workflows.md#watchdogyml--one-issue-instead-of-a-mail-per-failure)
+  puts that into its issue.
 
 ## Tool pins
 
 The version of `cargo-llvm-cov` and the actionlint and Semgrep images sit in
 `.github/tool-pins.env`, read through `scripts/tool-pins.sh get`, which refuses
 a malformed value. Dependabot reads neither a `cargo install --version` nor a
-`docker run` image, so until the weekly `tool-pins.yml` arrives the file is
-bumped by hand: `GITHUB_REPOSITORY=<owner>/<repo> bash scripts/tool-pins.sh update`.
+`docker run` image, so the weekly `tool-pins.yml` proposes the bumps in a pull
+request, which waits for review.
 `cargo-deny` is unpinned on purpose, so that it keeps picking up new advisory
 classes.
 
@@ -352,7 +353,8 @@ checklist.
     `reference`, `version-gate`
   - `Image gate` — `build`, `scan`, `integration`, `updates`
   - `Security gate` — `shellcheck`, `actionlint`, `semgrep`
-- require branches to be up to date before merging;
+- require branches to be up to date before merging **on `main` only**. On `dev` it
+  would cost every open pull request a new pipeline run after each merge;
 - disallow force pushes and deletion.
 
 **Why three names instead of eleven.** A check that is not in the required set
@@ -428,6 +430,9 @@ but auto-merge warns and you merge it by hand.
 a pull request may also *approve* one, the day a ruleset asks for a review.
 Nothing needs it: the release and housekeeping PRs are opened by the release app.
 
+**Allow only the listed actions** (same page): GitHub's own, and each third-party
+action by name. A workflow that uses a new one fails until it is added there.
+
 **Repository variables**
 
 | Name | Value | Needed for |
@@ -445,7 +450,7 @@ push a branch could push one that prints it. An environment admits named refs.
 | `registry` | branches `dev`, `main` | `DOCKERHUB_TOKEN` | – | `push`, `publish` |
 | `release-tag` | branch `main` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `tag` |
 | `release` | branch `main`, **tag** `v*.*.*` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `release-dispatch.yml`, `prepare-dev` |
-| `maintenance` | branch `main` | `MAINTENANCE_APP_PRIVATE_KEY` | `MAINTENANCE_APP_CLIENT_ID` | nothing yet; reserved for the scheduled maintenance workflows |
+| `maintenance` | branch `main` | `MAINTENANCE_APP_PRIVATE_KEY` | `MAINTENANCE_APP_CLIENT_ID` | `lockfile-maintenance.yml`, `tool-pins.yml` |
 
 The two GitHub Apps are named in
 [`.github/pipeline-profile.yml`](../.github/pipeline-profile.yml). Each is
@@ -492,7 +497,12 @@ so bumping it is a manual change to a version string and two checksums in the
 Dockerfile, plus the same version in `ci.yml` — deliberately visible in a diff
 rather than automatic, and the `reference` job fails if the two disagree.
 
-Two other things it does not update: the tools in
+**Transitive crates** come from `lockfile-maintenance.yml`, a weekly `cargo update`
+that waits three days, is checked again for advisories and yanked crates, and then
+merges without a human. No gate recognises a well-disguised malicious release;
+the wait only buys the time in which one is usually found.
+
+Two other things Dependabot does not update: the tools in
 [`.github/tool-pins.env`](#tool-pins), and — deliberately — the
 InfluxDB and Prometheus images in `docker-compose.integration.yml`, which are
 test scaffolding whose silent bump would change what the stack test means.

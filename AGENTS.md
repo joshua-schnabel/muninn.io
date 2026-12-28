@@ -278,6 +278,8 @@ explicitly and flagged in the PR.
 - **Supply chain:** Telegraf pinned by checksum
   ([ADR-0011](docs/adr/0011-telegraf-pinning.md)), `Cargo.lock` committed,
   cargo-deny gating advisories and licences, OpenSSL banned outright.
+  `advisories.yml` and `image-scan.yml` repeat the checks daily, because a finding
+  needs no commit to become true.
 - **A failed check never reports a healthy value.** This is the project's
   sharpest rule: `0 updates` when the check failed is worse than no metric at
   all, because an alert rule cannot tell them apart afterwards.

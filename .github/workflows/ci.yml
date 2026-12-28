@@ -247,9 +247,8 @@ jobs:
   # already carries must not hold back every update — including the one that
   # fixes it. It did: in the autumn of 2026 every open pull request here was red
   # for weeks over findings none of them had introduced. What is already there
-  # is printed as a warning on every run; the daily scans that report it to a
-  # human (advisories.yml, image-scan.yml) follow in a later step of the
-  # pipeline standard. A release into `main` stays strict:
+  # is printed as a warning on every run, and the daily scans (advisories.yml,
+  # image-scan.yml) report it to a human. A release into `main` stays strict:
   # nothing ships with a known finding nobody has argued for.
   supply-chain:
     name: Source · Supply-Chain Security
