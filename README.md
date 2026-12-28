@@ -107,7 +107,9 @@ Four details in that compose file are easy to get wrong and slow to debug —
 `stop_grace_period`, `hostname`, the tmpfs and the two ports. Each is explained
 in [`docs/host-mounts.md`](docs/host-mounts.md).
 
-**`1.0.0` is the current release.** It is published to
+**muninn is released**; the
+[latest release](https://github.com/joshua-schnabel/muninn.io/releases/latest)
+names the current version. It is published to
 [Docker Hub](https://hub.docker.com/r/jschnabel/muninn/tags) and mirrored
 byte-identically to `ghcr.io/joshua-schnabel/muninn.io`, multi-arch for
 `linux/amd64` and `linux/arm64`. Pin the version rather than the moving `dev`

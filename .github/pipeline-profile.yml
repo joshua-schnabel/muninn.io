@@ -41,7 +41,4 @@ docs:
 
 # Deliberate deviations from the standard. An audit reports these as N/A with
 # the reason instead of FAIL.
-deviations:
-  - id: DOC-07
-    reason: "README.md, AGENTS.md and docs/CONTRIBUTING.md name the current release. scripts/set-workspace-version.sh stamps all three with every release, and check 8 of scripts/verify-design-package.sh fails when one drifts."
-    decided: "2026-12-28"
+deviations: []

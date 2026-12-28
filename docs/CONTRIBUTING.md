@@ -2,8 +2,9 @@
 
 ## Before you start
 
-muninn is feature-complete and released — `1.0.0` is the current version, and
-the surfaces in [`versioning.md`](versioning.md) are frozen. Read
+muninn is feature-complete and released (the
+[latest release](https://github.com/joshua-schnabel/muninn.io/releases/latest)
+names the current version), and the surfaces in [`versioning.md`](versioning.md) are frozen. Read
 [`architecture.md`](architecture.md) for the shape of the thing, and
 [`roadmap.md`](roadmap.md) for what is still open.
 

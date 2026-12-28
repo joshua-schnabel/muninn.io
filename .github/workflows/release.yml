@@ -685,8 +685,8 @@ jobs:
             sed -i "/^\[Unreleased\]:/a [${V}]: ${REPO_URL}/releases/tag/v${V}" CHANGELOG.md
           fi
 
-          # 3) Keep the workspace version in step with the release — manifest,
-          #    lock file and the prose that names it, through the shared helper. Bumping only
+          # 3) Keep the workspace version in step with the release — manifest
+          #    and lock file, through the shared helper. Bumping only
           #    Cargo.toml leaves every `--locked` job failing with "cannot update
           #    the lock file" before a test runs, which is how the housekeeping
           #    PR would arrive red every single release.
@@ -697,9 +697,7 @@ jobs:
             exit 0
           fi
 
-          # Everything set-workspace-version.sh stamps, the prose included: check 8
-          # of verify-design-package.sh fails when a page names another version.
-          git add CHANGELOG.md Cargo.toml Cargo.lock README.md AGENTS.md docs/CONTRIBUTING.md
+          git add CHANGELOG.md Cargo.toml Cargo.lock
           git commit -m "chore: reopen changelog and bump version after v${V}"
           # Both local commits — the back-merge and this one — are recreated
           # through the API, so GitHub signs them as the app; then the branch

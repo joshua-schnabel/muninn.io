@@ -24,7 +24,8 @@ Telegraf has no plugin for either ([ADR-0009](docs/adr/0009-updates-module-appro
 operational metrics are a separate surface on the health port
 ([`docs/self-metrics.md`](docs/self-metrics.md)).
 
-**Status: released. `1.0.0` is the current version and the stable surfaces in
+**Status: released. The [latest release](https://github.com/joshua-schnabel/muninn.io/releases/latest)
+names the current version. The stable surfaces in
 [`docs/versioning.md`](docs/versioning.md) are frozen; `dev` keeps publishing
 pre-release images alongside it.**
 [`docs/roadmap.md`](docs/roadmap.md) carries what is still open and is the one
