@@ -461,9 +461,18 @@ release app's key is stored **twice**, so rotating it is two updates.
 (`packages: write`), the GitHub Release (`contents: write`) and the SARIF uploads
 (`security-events: write`).
 
-A Docker Hub **access token**, not the account password: scope it to
-Read/Write/Delete on this repository. Delete is required — `publish` removes the
-two `staging-*` tags once the multi-arch manifest points at their digests.
+A Docker Hub **access token**, not the account password, with Read, Write and
+Delete. Delete is required — `publish` removes the two `staging-*` tags once the
+multi-arch manifest points at their digests. Create one for this pipeline alone,
+so that it can be revoked without breaking anything else.
+
+**That token cannot be limited to this image.** A Docker Hub personal access
+token reaches every repository of the account; limiting one to named repositories
+takes an organization access token, which needs a paid organization plan. Whoever
+stole this token could therefore overwrite or delete the account's other images
+too. What limits the risk: the token exists only in the `registry` environment,
+never in a pull-request run, and an image pushed with a stolen token carries no
+provenance from this repository, so `gh attestation verify` rejects it.
 
 **Why Docker Hub is primary and ghcr is the mirror.** The image is pushed to
 Docker Hub by digest from the scanned tarball, and `skopeo copy --all` then
