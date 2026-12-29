@@ -8,7 +8,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 The release pipeline reads the version from this file — see
 [`docs/ci-cd.md`](docs/ci-cd.md). Never hand-push a `v*` tag.
 
-## [Unreleased]
+## [1.1.1] - 2026-12-29
 
 ### Changed
 
@@ -698,7 +698,8 @@ project brief:
 - There is no `inputs.load`; the `load` and `system` modules merge into one
   plugin instance.
 
-[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.0
 [1.0.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.0.0
 [0.3.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v0.3.0
