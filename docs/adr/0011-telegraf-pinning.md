@@ -56,8 +56,8 @@ waited for someone to make it. Decided by the maintainer:
   when every gate is green. A major is the maintainer's.
 - It is taken only if the checksum beside the download, the one in the GitHub
   release notes and the downloaded bytes agree.
-- The next automatic release is then a **minor** one, because a Telegraf bump can
-  change metrics ([`versioning.md`](../versioning.md)).
+- It ships with the next automatic release, a patch
+  ([`versioning.md`](../versioning.md)).
 - A fix for a critical vulnerability is taken without the wait.
 
 The price: **nobody reads a Telegraf changelog before it ships.** The gates catch

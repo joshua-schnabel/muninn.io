@@ -423,8 +423,8 @@ Looks every day for a Telegraf release that is newer than
 `scripts/binary-pins.sh` takes it only if the checksum beside the download, the
 one in the release notes and the bytes agree.
 
-- **Patch and minor merge by themselves**, and the next automatic release is a
-  minor one. **A major is assigned to you.**
+- **Patch and minor merge by themselves**, and the next automatic release carries
+  them. **A major is assigned to you.**
 - **A PR that stays red** means the new Telegraf does not fit: a documented option
   is gone, or the reference configuration is refused. The watchdog reports it after
   ten days.

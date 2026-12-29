@@ -285,8 +285,7 @@ On Fridays `release-dispatch.yml` also runs on a schedule. If `dev` differs from
 the last release only in `Cargo.lock`, `binary-pins.env` or the Dockerfile's `FROM` lines — besides
 documentation, `.github/`, `.claude/` and `scripts/`, which do not ship — and is
 green, `scripts/auto-release-check.sh` writes the changelog entry and a patch
-release goes out by itself, or a minor one if Telegraf moved. Anything else waits
-for you, and the run says what it waited for. The same release starts on any day when
+release goes out by itself. Anything else waits for you, and the run says what it waited for. The same release starts on any day when
 `dev` fixes a known vulnerability that the published image still has.
 
 **Accepted with the pipeline standard, December 2026:** dependency code reaches

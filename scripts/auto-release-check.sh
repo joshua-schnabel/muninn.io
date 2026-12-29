@@ -25,8 +25,7 @@
 #
 # If they hold, a "Dependencies updated" entry listing what moved is added
 # under `## [Unreleased]` / `### Changed` in CHANGELOG.md, and `due=true` is
-# written to $GITHUB_OUTPUT with `bump=patch`, or `bump=minor` if Telegraf moved.
-# Otherwise the reason is printed and `due=false`.
+# written to $GITHUB_OUTPUT. Otherwise the reason is printed and `due=false`.
 # Not releasing is the normal outcome, not an error. If 2. is the reason,
 # `held=true` is written as well: security-release.yml reports that.
 #
@@ -115,15 +114,11 @@ telegraf_pin() { git show "$1:binary-pins.env" 2>/dev/null | sed -n 's/^TELEGRAF
 telegraf_old=$(telegraf_pin "$last" || true)
 telegraf_new=$(telegraf_pin HEAD || true)
 telegraf=
-# A Telegraf update can change metrics, so it is a minor release
-# (docs/versioning.md); everything else here is a patch.
-bump="patch"
 if [ "$telegraf_old" != "$telegraf_new" ]; then
   telegraf="${telegraf_old:-?} → $telegraf_new"
-  bump="minor"
 fi
 
-entry="- **Dependencies updated.** An automatic $bump release: since $last only dependencies or base images moved on \`dev\`, and every gate passed."
+entry="- **Dependencies updated.** An automatic patch release: since $last only dependencies or base images moved on \`dev\`, and every gate passed."
 [ -n "$telegraf" ] && entry+=" Telegraf: ${telegraf}; its [changelog](https://github.com/influxdata/telegraf/blob/master/CHANGELOG.md) lists changed metrics."
 [ -n "$crates" ] && entry+=" Crates: ${crates}."
 [ -n "$images" ] && entry+=" Base images rebuilt or bumped: \`${images}\`."
@@ -144,4 +139,4 @@ mv CHANGELOG.new CHANGELOG.md
 grep -qF -- "$entry" CHANGELOG.md || { echo "::error::the changelog entry was not written"; exit 1; }
 
 echo "Due: $entry"
-{ echo "due=true"; echo "bump=$bump"; } >> "$out"
+echo "due=true" >> "$out"
