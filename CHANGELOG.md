@@ -8,6 +8,16 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 The release pipeline reads the version from this file — see
 [`docs/ci-cd.md`](docs/ci-cd.md). Never hand-push a `v*` tag.
 
+## [1.1.2] - 2026-12-29
+
+### Changed
+
+- **Dependencies updated.** The weekly lockfile update, with releases at least 48 hours old.
+
+### Security
+
+- **The automatic update pull requests are checked before they are signed.** The pipeline now accepts only what such an update may change, lifts the 48-hour wait only for a release that fixes a critical vulnerability, and ignores pull requests from forks when it looks for its own.
+
 ## [1.1.1] - 2026-12-29
 
 ### Changed
@@ -698,7 +708,8 @@ project brief:
 - There is no `inputs.load`; the `load` and `system` modules merge into one
   plugin instance.
 
-[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.2
 [1.1.1]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.0
 [1.0.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.0.0

@@ -34,14 +34,19 @@ crate_findings() {
   rm -f "$json"
 }
 
-# image_findings <trivy.json> [<class>]
-# One line per finding: identifier, package, severity.
+# image_findings <trivy.json> [<class or type>]
+# One line per finding: identifier, package, severity. An image in which Trivy
+# recognised no operating system was not looked at, and that is not "clean".
 image_findings() {
   if ! jq -e 'has("SchemaVersion")' "$1" > /dev/null 2>&1; then
     echo "::error::$1 is not a Trivy JSON report" >&2
     return 1
   fi
-  jq -r --arg class "${2:-}" '.Results[]? | select($class == "" or .Class == $class)
+  if ! jq -e '.ArtifactType != "container_image" or (.Metadata.OS.Family // "") != ""' "$1" > /dev/null; then
+    echo "::error::Trivy recognised no operating system in $1" >&2
+    return 1
+  fi
+  jq -r --arg class "${2:-}" '.Results[]? | select($class == "" or .Class == $class or .Type == $class)
          | .Vulnerabilities[]? | [.VulnerabilityID, .PkgName, .Severity] | @tsv' "$1" | sort -u
 }
 
@@ -65,5 +70,20 @@ is_critical() {
     fi
     if grep -qx critical <<< "$answer"; then return 0; fi
   done
+  return 1
+}
+
+# any_critical <file>
+# The same question for lines of image_findings, where Trivy's own severity
+# counts too. Same exit codes.
+any_critical() {
+  local id severity rc
+  while IFS=$'\t' read -r id _ severity; do
+    [ -n "$id" ] || continue
+    if [ "$severity" = CRITICAL ]; then return 0; fi
+    rc=0
+    is_critical "$id" || rc=$?
+    if [ "$rc" != 1 ]; then return "$rc"; fi
+  done < "$1"
   return 1
 }
