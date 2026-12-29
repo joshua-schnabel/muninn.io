@@ -17,6 +17,14 @@ name: Dev catch-up
 # and no third-party action; its token can start workflows and read, nothing
 # else.
 #
+# The second step looks again at a Dependabot crate update that was too young to
+# merge (dependabot-auto-merge.yml). Nothing on GitHub happens when a release
+# turns 48 hours old, so that workflow would never run again by itself.
+#
+# The third step starts security-release.yml for a green `dev` commit whose
+# dependencies differ from `main`, so that a security fix does not wait for
+# Friday.
+#
 # Scheduled workflows run from the default branch's copy of this file, so the
 # schedule takes effect once this file has reached `main`.
 
@@ -43,6 +51,7 @@ jobs:
     permissions:
       actions: write   # gh workflow run, and reading run lists
       contents: read   # the dev branch's head commit
+      pull-requests: read   # Dependabot's open pull requests
     steps:
       - name: Dispatch CI and Security for an unbuilt dev head
         env:
@@ -80,3 +89,65 @@ jobs:
               gh workflow run "$WF" --repo "$REPO" --ref dev
             fi
           done
+
+      # Any crate in the PR was published before its first run, so 48 hours
+      # after that run every one is old enough. Once: a second attempt that does
+      # not queue the PR has assigned it to the maintainer or failed.
+      - name: Look again at crate updates that were too young
+        if: "!cancelled()"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prs=$(gh pr list --repo "$REPO" --base dev --state open --author app/dependabot --limit 100 \
+            --json headRefName,headRefOid,autoMergeRequest,isCrossRepository \
+            --jq '.[] | select((.isCrossRepository | not) and .autoMergeRequest == null
+                               and (.headRefName | startswith("dependabot/cargo/"))) | .headRefOid')
+          for sha in $prs; do
+            run=$(gh api "repos/$REPO/actions/workflows/dependabot-auto-merge.yml/runs?head_sha=$sha&event=pull_request&per_page=100" \
+              --jq '.workflow_runs | max_by(.run_number) // empty | [.id, .status, .run_attempt, .created_at] | @tsv')
+            [ -n "$run" ] || continue
+            IFS=$'\t' read -r id status attempt created <<< "$run"
+            age=$(( $(date -u +%s) - $(date -u -d "$created" +%s) ))
+            if [ "$status" = completed ] && [ "$attempt" = 1 ] && [ "$age" -ge 172800 ]; then
+              echo "Rerunning $id for $sha."
+              gh api -X POST "repos/$REPO/actions/runs/$id/rerun" --silent
+            fi
+          done
+
+      # Once per commit: the run carries the commit in its name.
+      - name: Ask whether a green dev head fixes a known vulnerability
+        if: "!cancelled()"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$REPO/commits/dev" --jq .sha)
+          moved=false
+          for file in Cargo.lock Dockerfile binary-pins.env; do
+            dev=$(gh api "repos/$REPO/contents/$file?ref=$sha" --jq .sha)
+            main=$(gh api "repos/$REPO/contents/$file?ref=main" --jq .sha)
+            [ "$dev" = "$main" ] || moved=true
+          done
+          if [ "$moved" = false ]; then
+            echo "dev and main have the same dependencies."
+            exit 0
+          fi
+          for wf in ci.yml security.yml; do
+            result=$(gh api "repos/$REPO/actions/workflows/$wf/runs?head_sha=$sha&per_page=100" \
+              --jq '[.workflow_runs[] | select(.head_branch == "dev" and (.event == "push" or .event == "workflow_dispatch"))]
+                    | max_by(.run_number) | .conclusion // "none yet"')
+            if [ "$result" != success ]; then
+              echo "$wf on $sha: $result."
+              exit 0
+            fi
+          done
+          seen=$(gh run list --repo "$REPO" --workflow security-release.yml --limit 100 --json displayTitle \
+            --jq "[.[] | select(.displayTitle == \"Security release for $sha\")] | length")
+          if [ "$seen" -gt 0 ]; then
+            echo "$sha has been looked at."
+          else
+            gh workflow run security-release.yml --repo "$REPO" --ref main -f dev_commit="$sha"
+          fi

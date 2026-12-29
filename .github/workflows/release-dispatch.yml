@@ -10,7 +10,7 @@ name: Release (dispatch)
 # ── Automatic patch releases ─────────────────────────────────────────────
 # Weekly, the schedule below runs the same job without anyone pressing the
 # button: scripts/auto-release-check.sh decides whether `dev` holds only
-# dependency and base-image updates and is green, and if so writes the
+# dependency, Telegraf and base-image updates and is green, and if so writes the
 # changelog entry itself and releases a patch. A feature, a manifest change or
 # an MSRV raise on `dev` waits for the maintainer — the script names what it
 # waits for. Adopted with the pipeline standard, knowing the price: dependency code reaches the published image with nobody having read it. The
@@ -25,7 +25,7 @@ name: Release (dispatch)
 
 on:
   schedule:
-    - cron: "41 7 * * 5"   # Fridays: after the week's updates and the lockfile cooldown
+    - cron: "41 7 * * 5"   # Fridays: after the week's updates
   workflow_dispatch:
     inputs:
       bump:
@@ -33,12 +33,23 @@ on:
         type: choice
         options: [patch, minor, major]
         default: patch
+  workflow_call:   # security-release.yml, when dev fixes a known vulnerability
+    inputs:
+      security:
+        description: "Fail when something on dev holds the release"
+        type: boolean
+        required: true
 
 # The writes come from the release app's token; GITHUB_TOKEN only reads —
 # the repository, and the run list the automatic check needs.
 permissions:
   contents: read
   actions: read
+
+# Two releases at once would compute the same version.
+concurrency:
+  group: release-dispatch
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -57,7 +68,7 @@ jobs:
       # A schedule has no one who pressed a button; it runs main's copy of
       # this file, which only a reviewed merge can change.
       - name: Verify triggering actor is the repository owner
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.security
         env:
           ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
@@ -75,11 +86,18 @@ jobs:
 
       - name: Is an automatic patch release due?
         id: auto
-        if: github.event_name == 'schedule'
+        if: github.event_name != 'workflow_dispatch' || inputs.security
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: bash scripts/auto-release-check.sh
+
+      # On a Friday that is the normal outcome. Here a fix is waiting.
+      - name: Say that a security fix is held
+        if: inputs.security && steps.auto.outputs.held == 'true'
+        run: |
+          echo "::error::dev fixes a known vulnerability, but also holds changes only the maintainer may release; see the step above"
+          exit 1
 
       # ── Commit signing ────────────────────────────────────────────────────
       # `dev` and `main` both carry a `required_signatures` rule; an unsigned
@@ -90,7 +108,7 @@ jobs:
       # release app. Until 2026-12 it was signed with a GPG key registered on
       # the maintainer's account; no credential here acts as the maintainer now.
       - name: Set a local commit identity
-        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
+        if: (github.event_name == 'workflow_dispatch' && !inputs.security) || steps.auto.outputs.due == 'true'
         run: |
           # Never published: push-signed.sh sends no author or committer, so
           # GitHub records the app. This only lets `git commit` run.
@@ -105,7 +123,7 @@ jobs:
       # The action's post step revokes the token when the job ends.
       - name: Mint a one-hour app token
         id: app
-        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
+        if: (github.event_name == 'workflow_dispatch' && !inputs.security) || steps.auto.outputs.due == 'true'
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -115,12 +133,12 @@ jobs:
           permission-pull-requests: write
 
       - name: Compute version, stamp changelog, open release PR
-        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
+        if: (github.event_name == 'workflow_dispatch' && !inputs.security) || steps.auto.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          # A scheduled run has no inputs and only ever releases a patch.
+          # An automatic run has no input and only ever releases a patch.
           BUMP: ${{ inputs.bump || 'patch' }}
-          TRIGGER: ${{ github.event_name }}
+          AUTOMATIC: ${{ steps.auto.outputs.due }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
@@ -199,7 +217,7 @@ jobs:
           bash scripts/push-signed.sh "$BR"
 
           ORIGIN="Automated"
-          [ "$TRIGGER" = schedule ] && ORIGIN="Automatic, scheduled (only dependencies or base images changed since the last release)"
+          [ "$AUTOMATIC" = true ] && ORIGIN="Automatic (only dependencies, Telegraf or base images changed since the last release)"
           gh pr create --base main --head "$BR" \
             --title "release: v${N}" \
             --body "${ORIGIN} **${BUMP}** release. Merges to main once checks pass; the pipeline then publishes the image (DockerHub + ghcr), tags v${N}, and creates the GitHub Release."

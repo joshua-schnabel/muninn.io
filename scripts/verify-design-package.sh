@@ -15,9 +15,9 @@
 
 set -uo pipefail
 
-TELEGRAF_VERSION="1.41.0"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
+TELEGRAF_VERSION="$(bash scripts/binary-pins.sh get TELEGRAF_VERSION)" || exit 1
 
 # Git Bash on Windows rewrites container-side paths like /ref into Windows paths
 # before docker ever sees them, so `--config /ref/x.conf` arrives as
@@ -203,7 +203,7 @@ for p in unfetched:
 sys.exit(1 if missing or unfetched else 0)
 PY
 
-# ── 6. The pinned Telegraf checksums match upstream and ADR-0011 ─────────────
+# ── 6. The pinned Telegraf checksums match upstream ─────────────────────────
 info "6/7  Telegraf tarball checksums"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -218,11 +218,12 @@ trap 'rm -rf "$tmp"' EXIT
 ) && pass "tarballs match upstream DIGESTS" || fail "tarball checksum mismatch"
 
 grep -oE '^[0-9a-f]{64}' "$tmp/DIGESTS.all" 2>/dev/null | sort > "$tmp/upstream.txt"
-grep -oE '[0-9a-f]{64}' docs/adr/0011-telegraf-pinning.md | sort > "$tmp/adr.txt"
-if diff -q "$tmp/adr.txt" "$tmp/upstream.txt" >/dev/null 2>&1; then
-  pass "ADR-0011 records the upstream checksums exactly"
+{ bash scripts/binary-pins.sh get TELEGRAF_SHA256_AMD64
+  bash scripts/binary-pins.sh get TELEGRAF_SHA256_ARM64; } | sort > "$tmp/pinned.txt"
+if diff -q "$tmp/pinned.txt" "$tmp/upstream.txt" >/dev/null 2>&1; then
+  pass "binary-pins.env records the upstream checksums exactly"
 else
-  fail "ADR-0011 checksums differ from upstream"
+  fail "binary-pins.env checksums differ from upstream"
 fi
 
 # ── 7. Every relative documentation link resolves, fragment included ─────────

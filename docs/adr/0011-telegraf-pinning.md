@@ -16,17 +16,14 @@ download the release tarball and verify its checksum.
 ## Decision
 
 Download the release tarball from `dl.influxdata.com` at an explicit version and
-verify it against the checksum recorded here, per architecture.
+verify it against a recorded checksum, per architecture.
 
-**Telegraf 1.41.0** (released 2026-12-14):
+Version and checksums are in [`binary-pins.env`](../../binary-pins.env) and
+nowhere else: the Dockerfile, muninn's own version check, the tests and the
+scripts read them there.
 
-| Architecture | SHA-256 |
-|---|---|
-| `linux_amd64` | `8e10ad9f5e9fec08050bdefb435fb34618cc86fde6d0fabb0eae1ace3192ccdd` |
-| `linux_arm64` | `c7cc404ac022246f6a1d02b697954013a902366296943237b828b286602e1b5c` |
-
-Upstream publishes these as `<tarball>.DIGESTS`, in `sha256sum -c` format. The
-build fails on a mismatch — it does not warn and continue.
+Upstream publishes the checksums as `<tarball>.DIGESTS`, in `sha256sum -c`
+format. The build fails on a mismatch — it does not warn and continue.
 
 muninn additionally compares the runtime binary's reported version against the
 version it was built for, and refuses to start on a mismatch
@@ -34,8 +31,8 @@ version it was built for, and refuses to start on a mismatch
 
 ## Consequences
 
-- Bumping Telegraf is a deliberate change to two checksums and a version string,
-  visible in the diff and reviewable. It cannot happen by rebuilding.
+- Bumping Telegraf is a change to one file, visible in the diff. It cannot happen
+  by rebuilding.
 - The two checksums have to be updated together, and a mismatch on one
   architecture fails only that leg of the build — which is the correct outcome,
   but worth knowing when a release looks half-broken.
@@ -47,9 +44,26 @@ version it was built for, and refuses to start on a mismatch
 - The runtime image contains only the Telegraf *binary*, not the upstream image's
   entrypoint scripts, default configuration or user setup — none of which muninn
   wants, since it manages configuration and lifecycle itself.
-- Updating requires watching upstream releases. Dependabot does not track
-  `dl.influxdata.com` URLs, so this is a manual or scripted check, noted in
-  `docs/ci-cd.md`.
+- Dependabot does not track `dl.influxdata.com` URLs, so the project watches
+  upstream itself; see the amendment.
+
+## Amendment, 2026-12-29 — the pipeline moves the pin
+
+Until then a bump was a change by hand in nine places, and a fix in Telegraf
+waited for someone to make it. Decided by the maintainer:
+
+- A patch or minor release that is 48 hours old is proposed and merged by itself
+  when every gate is green. A major is the maintainer's.
+- It is taken only if the checksum beside the download, the one in the GitHub
+  release notes and the downloaded bytes agree.
+- It ships with the next automatic release, a patch
+  ([`versioning.md`](../versioning.md)).
+- A fix for a critical vulnerability is taken without the wait.
+
+The price: **nobody reads a Telegraf changelog before it ships.** The gates catch
+an option that vanished, a configuration that is refused and a stack that stops
+delivering. They do not catch a metric that keeps its name and changes its
+meaning.
 
 ## Alternatives considered
 

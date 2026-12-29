@@ -12,7 +12,8 @@
 //!
 //! # Requires a real Telegraf
 //!
-//! Set `MUNINN_TELEGRAF_BIN` to a Telegraf 1.41.0 binary. Without it the tests
+//! Set `MUNINN_TELEGRAF_BIN` to the pinned Telegraf (`binary-pins.env`;
+//! `scripts/fetch-telegraf.sh` downloads it). Without it the tests
 //! that need one skip loudly rather than passing vacuously — a skipped test that
 //! reports success is worse than no test.
 //!
@@ -24,6 +25,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use muninn_telegraf::version::EXPECTED_VERSION;
 
 /// The Telegraf binary to test against, if one is available.
 fn telegraf_binary() -> Option<PathBuf> {
@@ -39,7 +42,7 @@ macro_rules! require_telegraf {
             Some(p) => p,
             None => {
                 eprintln!(
-                    "SKIP: no Telegraf binary. Set MUNINN_TELEGRAF_BIN to a 1.41.0 binary to run this test."
+                    "SKIP: no Telegraf binary. Set MUNINN_TELEGRAF_BIN to a {EXPECTED_VERSION} binary to run this test."
                 );
                 return;
             }
@@ -209,9 +212,12 @@ fn version_reports_both_the_pin_and_what_is_actually_present() {
     let text = String::from_utf8_lossy(&out.stdout);
 
     assert!(out.status.success(), "version failed: {text}");
-    assert!(text.contains("built for telegraf 1.41.0"), "got: {text}");
     assert!(
-        text.contains("telegraf 1.41.0 at"),
+        text.contains(&format!("built for telegraf {EXPECTED_VERSION}")),
+        "got: {text}"
+    );
+    assert!(
+        text.contains(&format!("telegraf {EXPECTED_VERSION} at")),
         "should report the binary actually present: {text}"
     );
 }
@@ -616,7 +622,7 @@ fn the_health_endpoints_follow_the_real_lifecycle() {
     );
 
     assert!(
-        status_body.contains("\"telegraf_version\":\"1.41.0\""),
+        status_body.contains(&format!("\"telegraf_version\":\"{EXPECTED_VERSION}\"")),
         "{status_body}"
     );
     assert!(

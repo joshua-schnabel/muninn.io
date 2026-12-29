@@ -18,10 +18,39 @@ use muninn_core::error::{MuninnError, Result};
 
 /// The Telegraf version this build generates configuration for.
 ///
-/// Set at build time from the workspace; the Dockerfile installs the matching
-/// binary and verifies its checksum. Keep the two in step — that is the whole
-/// point of pinning.
-pub const EXPECTED_VERSION: &str = "1.41.0";
+/// Read at compile time from `binary-pins.env`, the file the Dockerfile takes the
+/// binary's version and checksum from, so the two cannot disagree.
+pub const EXPECTED_VERSION: &str = pinned_version(include_str!("../../../binary-pins.env"));
+
+/// The value of the `TELEGRAF_VERSION=` line.
+///
+/// Evaluated by the compiler: a file without that line does not build, which is
+/// why the panic is acceptable here.
+const fn pinned_version(pins: &str) -> &str {
+    const KEY: &[u8] = b"TELEGRAF_VERSION=";
+    let bytes = pins.as_bytes();
+    let mut line = 0;
+    while line < bytes.len() {
+        let mut matched = 0;
+        while matched < KEY.len()
+            && line + matched < bytes.len()
+            && bytes[line + matched] == KEY[matched]
+        {
+            matched += 1;
+        }
+        let mut end = line + matched;
+        while end < bytes.len() && bytes[end] != b'\n' && bytes[end] != b'\r' {
+            end += 1;
+        }
+        if matched == KEY.len() && end > line + matched {
+            let (_, value) = pins.split_at(line + matched);
+            let (value, _) = value.split_at(end - line - matched);
+            return value;
+        }
+        line = end + 1;
+    }
+    panic!("binary-pins.env has no TELEGRAF_VERSION")
+}
 
 /// Where the binary lives in muninn's image.
 pub const DEFAULT_BINARY: &str = "/usr/local/bin/telegraf";
@@ -124,6 +153,23 @@ pub fn check(binary: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_pinned_version_among_the_other_lines() {
+        let pins =
+            "# TELEGRAF_VERSION=0.0.1\nX=1\nTELEGRAF_VERSION=1.2.3\nTELEGRAF_SHA256_AMD64=ab\n";
+        assert_eq!(pinned_version(pins), "1.2.3");
+        assert_eq!(pinned_version("TELEGRAF_VERSION=1.2.3\r\nX=1"), "1.2.3");
+        assert_eq!(pinned_version("TELEGRAF_VERSION=1.2.3"), "1.2.3");
+    }
+
+    #[test]
+    fn the_pin_is_a_plain_version() {
+        assert_eq!(
+            parse(&format!("Telegraf {EXPECTED_VERSION} (git: x)")).as_deref(),
+            Some(EXPECTED_VERSION)
+        );
+    }
 
     #[test]
     fn parses_the_documented_output_format() {

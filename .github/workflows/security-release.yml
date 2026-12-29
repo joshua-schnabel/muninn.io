@@ -1,0 +1,121 @@
+name: Security release
+
+# Starts a patch release as soon as `dev` fixes a known vulnerability that the
+# published release still has, instead of on Friday.
+#
+# `due` compares the two (scripts/security-release-due.sh) and holds no key. The
+# release itself is release-dispatch.yml, called and not copied: the same
+# checks, the same pull request into `main`, the same strict gates.
+#
+# When `dev` also holds something only the maintainer may release, a feature for
+# example, nothing is released and this run fails, so that the watchdog says so.
+#
+# dev-catchup.yml starts it within the hour once a new `dev` commit is green. Not
+# a `workflow_run` trigger: that one runs with access to secrets whoever caused
+# it, and this repository has none (docs/security-audit.md). The schedule covers
+# a vulnerability published after its fix had already reached `dev`.
+#
+# Scheduled runs use the copy on `main`, so a change here takes effect with the
+# next release.
+run-name: Security release${{ inputs.dev_commit && format(' for {0}', inputs.dev_commit) }}
+on:
+  schedule:
+    - cron: "41 4,16 * * *"   # every 12 hours, after security-updates.yml
+  workflow_dispatch:
+    inputs:
+      dev_commit:
+        description: "Set by dev-catchup.yml to recognise its own run; leave empty"
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: security-release
+  cancel-in-progress: false
+
+jobs:
+  due:
+    name: Does dev fix a known vulnerability?
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      due: ${{ steps.compare.outputs.due }}
+    steps:
+      - name: Check out dev
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          persist-credentials: false
+      - name: Check out main beside it
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: published
+          persist-credentials: false
+
+      # Most pushes to `dev` move neither file, and then nothing can be fixed.
+      - name: Did anything move that could be a fix?
+        id: moved
+        run: |
+          moved=false
+          for file in Cargo.lock Dockerfile binary-pins.env; do
+            cmp -s "$file" "published/$file" || moved=true
+          done
+          echo "moved=$moved" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        if: steps.moved.outputs.moved == 'true'
+        with:
+          toolchain: stable
+      - name: Install cargo-deny
+        if: steps.moved.outputs.moved == 'true'
+        run: cargo install cargo-deny --locked
+
+      # Both with dev's suppressions; one platform, as in security-updates.yml.
+      # A failed scan fails the run, and the next one tries again.
+      - name: Scan the published image
+        if: steps.moved.outputs.moved == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ghcr.io/${{ github.repository_owner }}/muninn.io:latest
+          format: json
+          output: trivy-latest.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "0"
+      - name: Scan the dev image
+        if: steps.moved.outputs.moved == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ghcr.io/${{ github.repository_owner }}/muninn.io:dev
+          format: json
+          output: trivy-dev.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "0"
+
+      - name: Compare the two
+        id: compare
+        if: steps.moved.outputs.moved == 'true'
+        run: bash scripts/security-release-due.sh published trivy-latest.json trivy-dev.json
+
+  release:
+    name: Release
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-dispatch.yml
+    with:
+      security: true
+    # Without this a called workflow gets no secret of its own environment
+    # (actions/runner#4453). This job's repository secrets are all it passes on.
+    secrets: inherit

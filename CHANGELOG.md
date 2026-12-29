@@ -8,6 +8,22 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 The release pipeline reads the version from this file — see
 [`docs/ci-cd.md`](docs/ci-cd.md). Never hand-push a `v*` tag.
 
+## [1.1.1] - 2026-12-29
+
+### Changed
+
+- **Dependency updates wait 48 hours, once, and what needs a decision is assigned to the maintainer.** Cargo applies the minimum age itself in the weekly lockfile update, so that pull request no longer sits for three days. A major version gets a pull request of its own instead of holding back its group.
+- **Telegraf keeps itself current.** A patch or minor release of Telegraf is taken 48 hours after its publication if every gate passes, and ships in a patch release of muninn. Version and checksums are in one file, `binary-pins.env`.
+
+### Security
+
+- **A known vulnerability is fixed and released without waiting for the week.** Every 12 hours the pipeline looks for one with a fix, updates only what is affected, and starts a patch release once `dev` is green. A fix waits 48 hours; one for a critical vulnerability does not wait.
+
+### Fixed
+
+- **No crate younger than 48 hours merges unattended.** Dependabot's cooldown covers the version it picks, not the one Cargo writes into `Cargo.lock` (dependabot-core#16428), so one pull request locked a release that was nine hours old. Every new lock entry is now checked against the crates.io index.
+- **The weekly lockfile pull request lists its changes again.** Colour codes in Cargo's output kept the list of updated crates, and of those held back by `rust-version`, empty.
+
 ## [1.1.0] - 2026-12-28
 
 ### Security
@@ -682,7 +698,8 @@ project brief:
 - There is no `inputs.load`; the `load` and `system` modules merge into one
   plugin instance.
 
-[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.0
 [1.0.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.0.0
 [0.3.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v0.3.0

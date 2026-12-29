@@ -108,10 +108,9 @@ these jobs used to do. A tag is mutable, and nothing here would notice it move �
 Dependabot does not read a `docker create` reference
 (dependabot-core#5819, the same limitation `security.yml` records for its
 Semgrep image). Rather than add a second pin to keep current by hand, the script
-reads the version *and* the per-architecture SHA-256 out of the `Dockerfile` and
-verifies the download against them. There is one pin, it is the one
-[ADR-0011](adr/0011-telegraf-pinning.md) already describes, and bumping Telegraf
-stays the three-line Dockerfile change that ADR specifies.
+reads the version *and* the per-architecture SHA-256 from
+[`binary-pins.env`](../binary-pins.env), the file the `Dockerfile` reads too, and
+verifies the download against them ([ADR-0011](adr/0011-telegraf-pinning.md)).
 
 ## The two gate modes
 
@@ -142,7 +141,7 @@ The version of `cargo-llvm-cov` and the actionlint and Semgrep images sit in
 `.github/tool-pins.env`, read through `scripts/tool-pins.sh get`, which refuses
 a malformed value. Dependabot reads neither a `cargo install --version` nor a
 `docker run` image, so the weekly `tool-pins.yml` proposes the bumps in a pull
-request, which waits for review.
+request, which is assigned to you and waits.
 `cargo-deny` is unpinned on purpose, so that it keeps picking up new advisory
 classes.
 
@@ -189,9 +188,8 @@ re-checks the ordering fixtures behind
 [ADR-0007](adr/0007-tagdrop-and-render-order.md) — both pass `config check`, and
 only the emitted metric count tells them apart — cross-checks every
 `plugin.option` in [`modules.md`](modules.md) against the pinned `sample.conf`
-([R5](risks.md)), and asserts that the workflow's `TELEGRAF_VERSION` matches the
-Dockerfile's, so the reference can never be verified against a version the image
-does not carry.
+([R5](risks.md)), and compares the
+pinned checksums with upstream's.
 
 **`updates`** is separate because building the Debian and Ubuntu fixture trees is
 minutes of apt work that should not sit in front of the stack test. Cell S11 — a
@@ -281,14 +279,14 @@ A hand-pushed tag therefore publishes nothing now. It still reaches `release.yml
 which refuses it twice over: the commit must be on `main`, and the tag must carry
 the `image-digest:` annotation that the `tag` job writes.
 
-### Automatic patch releases
+### Automatic releases
 
 On Fridays `release-dispatch.yml` also runs on a schedule. If `dev` differs from
-the last release only in `Cargo.lock` or the Dockerfile's `FROM` lines — besides
+the last release only in `Cargo.lock`, `binary-pins.env` or the Dockerfile's `FROM` lines — besides
 documentation, `.github/`, `.claude/` and `scripts/`, which do not ship — and is
 green, `scripts/auto-release-check.sh` writes the changelog entry and a patch
-release goes out by itself. Anything else, a Telegraf bump included, waits for
-you, and the run says what it waited for.
+release goes out by itself. Anything else waits for you, and the run says what it waited for. The same release starts on any day when
+`dev` fixes a known vulnerability that the published image still has.
 
 **Accepted with the pipeline standard, December 2026:** dependency code reaches
 the published image without anyone having read it, and changes to `.github/`,
@@ -444,8 +442,8 @@ push a branch could push one that prints it. An environment admits named refs.
 |---|---|---|---|---|
 | `registry` | branches `dev`, `main` | `DOCKERHUB_TOKEN` | – | `push`, `publish` |
 | `release-tag` | branch `main` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `tag` |
-| `release` | branch `main`, **tag** `v*.*.*` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `release-dispatch.yml`, `prepare-dev` |
-| `maintenance` | branch `main` | `MAINTENANCE_APP_PRIVATE_KEY` | `MAINTENANCE_APP_CLIENT_ID` | `lockfile-maintenance.yml`, `tool-pins.yml` |
+| `release` | branch `main`, **tag** `v*.*.*` | `RELEASE_APP_PRIVATE_KEY` | `RELEASE_APP_CLIENT_ID` | `release-dispatch.yml` (also when `security-release.yml` calls it), `prepare-dev` |
+| `maintenance` | branch `main` | `MAINTENANCE_APP_PRIVATE_KEY` | `MAINTENANCE_APP_CLIENT_ID` | `lockfile-maintenance.yml`, `security-updates.yml`, `binary-pins.yml`, `tool-pins.yml` |
 
 The two GitHub Apps are named in
 [`.github/pipeline-profile.yml`](../.github/pipeline-profile.yml). Each is
@@ -492,19 +490,30 @@ required checks pass. A major stays open for review — a green suite does not
 prove a major has no breaking runtime behaviour the tests miss. So does every
 third-party action, whatever its semver step, because an action runs inside the
 jobs that hold credentials; only GitHub's own actions are queued. The rules are
-in [`workflows.md`](workflows.md). A 3-day cooldown
-applies to version updates and not to security updates, so a CVE fix is never
-delayed by it.
+in [`workflows.md`](workflows.md). What is not queued is assigned to you.
 
-**Telegraf is not covered.** Dependabot does not track `dl.influxdata.com` URLs,
-so bumping it is a manual change to a version string and two checksums in the
-Dockerfile, plus the same version in `ci.yml` — deliberately visible in a diff
-rather than automatic, and the `reference` job fails if the two disagree.
+**A release has to be 48 hours old** before anything takes it unattended. For
+actions and base images that is Dependabot's cooldown, which does not apply to its
+security updates. For crates the workflow checks the age itself, security updates
+included; a security update that is still too young is assigned to you, and
+merging a critical one early is your decision. A crate update is checked again
+48 hours later.
+
+**Telegraf** is not something Dependabot can see. `binary-pins.yml` looks every day
+for a release that is 48 hours old and proposes it in one PR that changes
+[`binary-pins.env`](../binary-pins.env). A patch or minor merges by itself, a
+major is assigned to you
+([ADR-0011](adr/0011-telegraf-pinning.md#amendment-2026-12-29--the-pipeline-moves-the-pin)).
 
 **Transitive crates** come from `lockfile-maintenance.yml`, a weekly `cargo update`
-that waits three days, is checked again for advisories and yanked crates, and then
-merges without a human. No gate recognises a well-disguised malicious release;
+that takes only releases at least 48 hours old and merges without a human. No gate recognises a well-disguised malicious release;
 the wait only buys the time in which one is usually found.
+
+**A known vulnerability** does not wait for the week. `security-updates.yml` looks
+every 12 hours and moves what is affected, a critical fix at once and any other
+once it is 48 hours old. `security-release.yml` then starts the patch release
+without waiting for Friday. Both are described in
+[`workflows.md`](workflows.md#security-updatesyml--repairing-what-a-scan-reports).
 
 Two other things Dependabot does not update: the tools in
 [`.github/tool-pins.env`](#tool-pins), and — deliberately — the

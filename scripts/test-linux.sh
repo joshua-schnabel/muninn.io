@@ -20,11 +20,11 @@
 
 set -euo pipefail
 
-TELEGRAF_VERSION="1.41.0"
 RUST_IMAGE="rust:1.88-slim"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+TELEGRAF_VERSION="$(bash scripts/binary-pins.sh get TELEGRAF_VERSION)"
 
 [ -n "${MSYSTEM:-}" ] && export MSYS_NO_PATHCONV=1
 native() { if [ -n "${MSYSTEM:-}" ]; then (cd "$1" && pwd -W); else (cd "$1" && pwd); fi; }

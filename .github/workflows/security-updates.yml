@@ -1,0 +1,210 @@
+name: Security updates
+
+# Twice a day: does a known vulnerability affect `dev`, and is there a fix? If
+# so, one pull request that moves only what is affected, merged by itself once
+# the gates are green.
+#
+# A vulnerability becomes known without a commit. advisories.yml and
+# image-scan.yml report that; this repairs it. scripts/security-update.sh holds
+# the rules: 48 hours for a fix, none for one the advisory database calls
+# critical, and nothing taken that does not clear a finding. What it cannot fix
+# stays red in those two workflows, and the watchdog reports it.
+#
+# Neither this run nor its pull request says which vulnerability is meant. Crate
+# names and versions are in the diff anyway.
+#
+# Two jobs for the reason lockfile-maintenance.yml gives: `update` runs a
+# compiler, a scanner and third-party actions, and has no key; `propose` has the
+# key and runs none of them.
+#
+# Scheduled runs use the copy on `main`, so a change here takes effect with the
+# next release.
+on:
+  schedule:
+    - cron: "11 3,15 * * *"   # every 12 hours, clear of the daily scans
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-updates
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update what is affected
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # No environment: nothing here can read the maintenance app's key.
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+      base: ${{ steps.diff.outputs.base }}
+    steps:
+      - name: Check out dev, without a credential
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+
+      # One platform: both are built from the same base tag and the same
+      # packages, and image-scan.yml looks at each of them every day. A failed
+      # database download is retried from ghcr.io, as in ci.yml. The action
+      # leaves `trivy` on the PATH, which the script needs.
+      - name: Scan the dev image
+        id: scan
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with: &scan
+          scan-type: image
+          image-ref: ghcr.io/${{ github.repository_owner }}/muninn.io:dev
+          format: json
+          output: trivy-dev.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
+          exit-code: "0"
+      - name: Scan the dev image, retried from ghcr.io
+        if: steps.scan.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2
+        with: *scan
+
+      # Cargo resolves and compiles nothing here, so no crate's code runs.
+      - name: Update what a fixed release exists for
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/security-update.sh trivy-dev.json "$RUNNER_TEMP/moved.txt"
+
+      - name: Anything to propose?
+        id: diff
+        run: |
+          base=$(git rev-parse HEAD)
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- Cargo.lock Dockerfile binary-pins.env; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git diff --stat -- Cargo.lock Dockerfile binary-pins.env
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          cp Cargo.lock Dockerfile binary-pins.env "$RUNNER_TEMP/"
+
+      - name: Hand the result on
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-update
+          path: |
+            ${{ runner.temp }}/Cargo.lock
+            ${{ runner.temp }}/Dockerfile
+            ${{ runner.temp }}/binary-pins.env
+            ${{ runner.temp }}/moved.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  propose:
+    name: Open or refresh the PR into dev
+    runs-on: ubuntu-latest
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    timeout-minutes: 10
+    environment: maintenance
+    # The writes come from the app token; GITHUB_TOKEN gets nothing.
+    permissions: {}
+    steps:
+      - name: Take the result
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: security-update
+          path: ${{ runner.temp }}/update
+
+      - name: Mint a one-hour app token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.MAINTENANCE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Why the Git database API, the signature check, the wait for the head and
+      # the app's token for the merge: lockfile-maintenance.yml, same step.
+      - name: Commit through the API, then open or refresh the PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: maintenance/security
+          BASE: ${{ needs.update.outputs.base }}
+          DIR: ${{ runner.temp }}/update
+        run: |
+          api="repos/${GITHUB_REPOSITORY}/git"
+          if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::base commit from the update job is not a SHA: '$BASE'"
+            exit 1
+          fi
+          base_tree=$(gh api "$api/commits/$BASE" --jq .tree.sha)
+          entries='[]'
+          for file in Cargo.lock Dockerfile binary-pins.env; do
+            blob=$(jq -n --rawfile f "$DIR/$file" '{content: ($f | @base64), encoding: "base64"}' \
+              | gh api -X POST "$api/blobs" --input - --jq .sha)
+            entries=$(jq -c --arg path "$file" --arg sha "$blob" \
+              '. + [{path: $path, mode: "100644", type: "blob", sha: $sha}]' <<< "$entries")
+          done
+          tree=$(jq -n --arg base_tree "$base_tree" --argjson tree "$entries" '{base_tree: $base_tree, tree: $tree}' \
+            | gh api -X POST "$api/trees" --input - --jq .sha)
+
+          # The same update on the same commit is already proposed: leave it, or
+          # the gates would start over twice a day.
+          state=$(gh pr list --head "$BRANCH" --base dev --state open --json headRefOid --jq '.[0].headRefOid // empty')
+          if [ -n "$state" ]; then
+            current=$(gh api "$api/commits/$state" --jq '[.tree.sha, .parents[0].sha] | join(" ")')
+            if [ "$current" = "$tree $BASE" ]; then
+              echo "Already proposed as $state."
+              exit 0
+            fi
+          fi
+
+          jq -n --arg tree "$tree" --arg base "$BASE" --rawfile moved "$DIR/moved.txt" \
+            '{tree: $tree, parents: [$base], message: ("fix(deps): security update\n\n" + $moved)}' \
+            | gh api -X POST "$api/commits" --input - > "$RUNNER_TEMP/commit.json"
+          commit=$(jq -r .sha "$RUNNER_TEMP/commit.json")
+          if [ "$(jq -r .verification.verified "$RUNNER_TEMP/commit.json")" != "true" ]; then
+            echo "::error::GitHub did not sign the commit ($(jq -r .verification.reason "$RUNNER_TEMP/commit.json")); it could never merge"
+            exit 1
+          fi
+
+          if gh api "$api/ref/heads/${BRANCH}" --silent 2>/dev/null; then
+            gh api -X PATCH "$api/refs/heads/${BRANCH}" -f sha="$commit" -F force=true --silent
+          else
+            gh api -X POST "$api/refs" -f ref="refs/heads/${BRANCH}" -f sha="$commit" --silent
+          fi
+
+          {
+            echo "Moves only what a known vulnerability affects, from \`.github/workflows/security-updates.yml\`."
+            echo
+            echo '```text'
+            cat "$DIR/moved.txt"
+            echo '```'
+            echo
+            echo "**Merges by itself** once every required check has passed, and a patch release follows at once (\`security-release.yml\`)."
+          } > "$RUNNER_TEMP/body.md"
+          if [ -n "$state" ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base dev --head "$BRANCH" \
+              --title "fix(deps): security update" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          for _ in $(seq 10); do
+            head=$(gh pr view "$BRANCH" --json headRefOid --jq .headRefOid)
+            [ "$head" = "$commit" ] && break
+            sleep 3
+          done
+          gh pr merge "$BRANCH" --auto --squash --match-head-commit "$commit"
+          echo "Auto-merge enabled for $commit."
