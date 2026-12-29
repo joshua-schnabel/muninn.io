@@ -34,7 +34,8 @@ jobs:
   update:
     name: Update what is affected
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Room for the retries of cargo-deny, up to three checks for each crate.
+    timeout-minutes: 60
     # No environment: nothing here can read the maintenance app's key.
     permissions:
       contents: read
@@ -149,6 +150,41 @@ jobs:
             echo "::error::base commit from the update job is not a SHA: '$BASE'"
             exit 1
           fi
+          # Third-party tools ran in the job these files come from, and this job
+          # holds the key: compare them with `dev` before signing. Allowed are
+          # another digest of the same base image tag, another release of the same
+          # major of a pinned program, and crates from crates.io.
+          mkdir "$RUNNER_TEMP/dev"
+          for file in Cargo.lock Dockerfile binary-pins.env; do
+            gh api -H "Accept: application/vnd.github.raw+json" \
+              "repos/${GITHUB_REPOSITORY}/contents/$file?ref=$BASE" > "$RUNNER_TEMP/dev/$file"
+          done
+          refuse() { echo "::error::the update job's $1"; exit 1; }
+          images() { sed -E 's/^(FROM [^ @]+)@sha256:[0-9a-f]{64}( AS [a-z]+)?$/\1\2/' "$1"; }
+          pins() {
+            sed -E 's/^(TELEGRAF_VERSION)=[0-9]+\.[0-9]+\.[0-9]+$/\1=/
+                    s/^(TELEGRAF_SHA256_(AMD64|ARM64))=[0-9a-f]{64}$/\1=/' "$1"
+          }
+          version() { sed -n 's/^TELEGRAF_VERSION=//p' "$1"; }
+          images "$DIR/Dockerfile" > "$RUNNER_TEMP/new.txt"
+          images "$RUNNER_TEMP/dev/Dockerfile" | cmp -s - "$RUNNER_TEMP/new.txt" \
+            || refuse "Dockerfile changes more than the digest of a base image"
+          pins "$DIR/binary-pins.env" > "$RUNNER_TEMP/new.txt"
+          pins "$RUNNER_TEMP/dev/binary-pins.env" | cmp -s - "$RUNNER_TEMP/new.txt" \
+            || refuse "binary-pins.env changes more than the values of the pins"
+          old=$(version "$RUNNER_TEMP/dev/binary-pins.env")
+          new=$(version "$DIR/binary-pins.env")
+          if [ "${old%%.*}" != "${new%%.*}" ] \
+             || [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)" != "$new" ]; then
+            refuse "binary-pins.env holds another major or an older version"
+          fi
+          if awk '/^source = / && $0 != "source = \"registry+https://github.com/rust-lang/crates.io-index\"" { bad = 1 }
+                  END { exit !bad }' "$DIR/Cargo.lock"; then
+            refuse "Cargo.lock names a source other than crates.io"
+          fi
+          # Only the lines security-update.sh prints, and only if they look like one.
+          moved=$(grep -E '^(Updating|Adding|Removing|Downgrading) [A-Za-z0-9_-]+ v[0-9A-Za-z.+-]+( -> v[0-9A-Za-z.+-]+)?( \([A-Za-z0-9 .,:+-]+\))?$|^Updating telegraf [0-9.]+ -> [0-9.]+$|^Rebuilt base image [a-z0-9_/-]+:[A-Za-z0-9_.-]+$' "$DIR/moved.txt" || true)
+
           base_tree=$(gh api "$api/commits/$BASE" --jq .tree.sha)
           entries='[]'
           for file in Cargo.lock Dockerfile binary-pins.env; do
@@ -162,16 +198,24 @@ jobs:
 
           # The same update on the same commit is already proposed: leave it, or
           # the gates would start over twice a day.
-          state=$(gh pr list --head "$BRANCH" --base dev --state open --json headRefOid --jq '.[0].headRefOid // empty')
+          # `--head` also matches a fork's branch of that name.
+          state=$(gh pr list --head "$BRANCH" --base dev --state open --json headRefOid,isCrossRepository \
+                    --jq '[.[] | select(.isCrossRepository | not)][0].headRefOid // empty')
           if [ -n "$state" ]; then
             current=$(gh api "$api/commits/$state" --jq '[.tree.sha, .parents[0].sha] | join(" ")')
             if [ "$current" = "$tree $BASE" ]; then
               echo "Already proposed as $state."
+              # An earlier run can have failed between the PR and its auto-merge.
+              auto=$(gh pr view "$BRANCH" --json autoMergeRequest --jq '.autoMergeRequest != null')
+              if [ "$auto" != true ]; then
+                gh pr merge "$BRANCH" --auto --squash --match-head-commit "$state"
+                echo "Auto-merge enabled for $state."
+              fi
               exit 0
             fi
           fi
 
-          jq -n --arg tree "$tree" --arg base "$BASE" --rawfile moved "$DIR/moved.txt" \
+          jq -n --arg tree "$tree" --arg base "$BASE" --arg moved "$moved" \
             '{tree: $tree, parents: [$base], message: ("fix(deps): security update\n\n" + $moved)}' \
             | gh api -X POST "$api/commits" --input - > "$RUNNER_TEMP/commit.json"
           commit=$(jq -r .sha "$RUNNER_TEMP/commit.json")
@@ -190,7 +234,7 @@ jobs:
             echo "Moves only what a known vulnerability affects, from \`.github/workflows/security-updates.yml\`."
             echo
             echo '```text'
-            cat "$DIR/moved.txt"
+            printf '%s\n' "$moved"
             echo '```'
             echo
             echo "**Merges by itself** once every required check has passed, and a patch release follows at once (\`security-release.yml\`)."

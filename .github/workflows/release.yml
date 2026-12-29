@@ -699,7 +699,7 @@ jobs:
           # is created (or moved) to the result.
           bash scripts/push-signed.sh "$BR"
 
-          if [ "$(gh pr list --head "$BR" --base dev --json number --jq length)" = "0" ]; then
+          if [ "$(gh pr list --head "$BR" --base dev --json isCrossRepository --jq '[.[] | select(.isCrossRepository | not)] | length')" = "0" ]; then
             # The branch is pushed either way, so the work is never lost.
             gh pr create --base dev --head "$BR" \
               --title "chore: prepare next cycle after v${V}" \

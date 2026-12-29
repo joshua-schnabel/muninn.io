@@ -13,7 +13,8 @@
 #      release of any age.
 # In that order also for a critical one: if a settled release fixes it, there
 # is no reason to take a fresh one. An attempt counts only if it clears a
-# finding and brings no new one; otherwise the lockfile goes back.
+# finding and brings no new one, and the second only if a finding it clears is
+# critical; otherwise the lockfile goes back.
 #
 # ── Base image ────────────────────────────────────────────────────────────
 # If the image has a finding in an operating-system package, and the same tag,
@@ -66,7 +67,7 @@ keys() { cut -f1,2 "$1" | sort -u; }
 
 # attempt <minimum age> <crate>
 attempt() {
-  local age=$1 crate=$2 specs
+  local age=$1 crate=$2 specs ids rc=0
   mapfile -t specs < <(awk -F'\t' -v c="$crate" '$2 == c { print $2 "@" $3 }' "$work/now" | sort -u)
   cp Cargo.lock "$work/lock"
   if CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE=$age cargo update "${specs[@]}" > "$work/log" 2>&1; then
@@ -74,7 +75,16 @@ attempt() {
     crate_findings Cargo.toml deny.toml > "$work/then" || exit 1
     keys "$work/now" > "$work/a"
     keys "$work/then" > "$work/b"
-    if [ -z "$(comm -13 "$work/a" "$work/b")" ] && [ -n "$(comm -23 "$work/a" "$work/b")" ]; then
+    comm -23 "$work/a" "$work/b" > "$work/gone"
+    if [ "$age" = 0 ]; then
+      # That a critical finding is left does not say this release fixes it.
+      ids=$(awk -F'\t' 'NR == FNR { gone[$1 FS $2]; next } ($1 FS $2) in gone { print $4 }' \
+              "$work/gone" "$work/now" | tr ',' '\n' | sort -u)
+      # shellcheck disable=SC2086 # one identifier per word
+      is_critical $ids || rc=$?
+      if [ "$rc" -gt 1 ]; then exit 1; fi
+    fi
+    if [ "$rc" = 0 ] && [ -z "$(comm -13 "$work/a" "$work/b")" ] && [ -s "$work/gone" ]; then
       cp "$work/then" "$work/now"
       { grep -E '^ +(Updating|Adding|Removing|Downgrading) [^ ]+ v[0-9]' "$work/log" || true; } \
         | sed 's/^ *//' | tee -a "$moved"
@@ -99,7 +109,7 @@ for crate in $affected; do
   # shellcheck disable=SC2086 # one identifier per word
   is_critical $ids || rc=$?
   case $rc in
-    0) attempt 0 "$crate" || echo "$crate: critical, and no release Cargo can take fixes it." ;;
+    0) attempt 0 "$crate" || echo "$crate: no release Cargo can take fixes what is left." ;;
     1) echo "$crate: no settled release fixes everything; not critical, so it waits." ;;
     *) exit 1 ;;
   esac
@@ -145,18 +155,13 @@ if [ -s "$work/os" ]; then
     elif [ "$age" -ge 172800 ]; then
       take=true
     else
-      while IFS=$'\t' read -r id _ severity; do
-        rc=0
-        if [ "$severity" != CRITICAL ]; then is_critical "$id" || rc=$?; fi
-        case $rc in
-          0) take=true; break ;;
-          1) ;;
-          *) exit 1 ;;
-        esac
-      done < "$work/cleared"
-      if [ "$take" = false ]; then
-        echo "$image:$tag was rebuilt less than 48 hours ago; not critical, so it waits."
-      fi
+      rc=0
+      any_critical "$work/cleared" || rc=$?
+      case $rc in
+        0) take=true ;;
+        1) echo "$image:$tag was rebuilt less than 48 hours ago; not critical, so it waits." ;;
+        *) exit 1 ;;
+      esac
     fi
     if [ "$take" = true ]; then
       # Every stage on the same tag, so that they stay on one build.
@@ -167,13 +172,13 @@ if [ -s "$work/os" ]; then
 fi
 
 # ── Telegraf ────────────────────────────────────────────────────────────────
-# Everything in the image that is not an operating-system package is Telegraf's:
-# Trivy sees the Go modules it was built from.
-image_findings "$report" lang-pkgs | sort -u > "$work/telegraf"
+# Trivy sees the Go modules a Go binary was built from, and Telegraf is the only
+# one in the image.
+image_findings "$report" gobinary | sort -u > "$work/telegraf"
 
 # try_telegraf <hours>
 try_telegraf() {
-  local new old
+  local new old rc=0
   new=$(bash "$findings_dir/binary-pins.sh" newest "$1") || exit 1
   if [ -z "$new" ]; then
     echo "Telegraf: no newer release that is $1 hours old."
@@ -191,8 +196,13 @@ try_telegraf() {
     echo "::error::Trivy did not recognise the Telegraf binary" >&2
     exit 1
   fi
-  image_findings "$work/telegraf.json" lang-pkgs > "$work/new" || exit 1
-  if [ -z "$(comm -13 "$work/telegraf" "$work/new")" ] && [ -n "$(comm -23 "$work/telegraf" "$work/new")" ]; then
+  image_findings "$work/telegraf.json" gobinary > "$work/new" || exit 1
+  comm -23 "$work/telegraf" "$work/new" > "$work/gone"
+  if [ "$1" = 0 ]; then
+    any_critical "$work/gone" || rc=$?
+    if [ "$rc" -gt 1 ]; then exit 1; fi
+  fi
+  if [ "$rc" = 0 ] && [ -z "$(comm -13 "$work/telegraf" "$work/new")" ] && [ -s "$work/gone" ]; then
     cp "$work/new" "$work/telegraf"
     echo "Updating telegraf $old -> $new" | tee -a "$moved"
     return 0
@@ -204,18 +214,13 @@ try_telegraf() {
 
 if [ -s "$work/telegraf" ]; then
   try_telegraf 48 || true
-  critical=false
-  while IFS=$'\t' read -r id _ severity; do
-    [ -n "$id" ] || continue
-    rc=0
-    if [ "$severity" != CRITICAL ]; then is_critical "$id" || rc=$?; fi
-    case $rc in
-      0) critical=true; break ;;
-      1) ;;
-      *) exit 1 ;;
-    esac
-  done < "$work/telegraf"
-  if [ "$critical" = true ]; then try_telegraf 0 || true; fi
+  rc=0
+  any_critical "$work/telegraf" || rc=$?
+  case $rc in
+    0) try_telegraf 0 || true ;;
+    1) ;;
+    *) exit 1 ;;
+  esac
 fi
 
 if [ ! -s "$moved" ]; then echo "Nothing to propose."; fi
