@@ -10,6 +10,14 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+### Changed
+
+- **Dependencies updated.** The weekly lockfile update, with releases at least 48 hours old.
+
+### Security
+
+- **The automatic update pull requests are checked before they are signed.** The pipeline now accepts only what such an update may change, lifts the 48-hour wait only for a release that fixes a critical vulnerability, and ignores pull requests from forks when it looks for its own.
+
 ## [1.1.1] - 2026-12-29
 
 ### Changed
