@@ -130,6 +130,22 @@ jobs:
               exit 1
             fi
           done
+          # The file crossed a job boundary and this job holds the key: it may
+          # differ from `dev` in the values of the pins only, and has to hold the
+          # version that decides below whether this merges by itself.
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/${GITHUB_REPOSITORY}/contents/binary-pins.env?ref=$BASE" > "$RUNNER_TEMP/dev.env"
+          pins() {
+            sed -E 's/^(TELEGRAF_VERSION)=[0-9]+\.[0-9]+\.[0-9]+$/\1=/
+                    s/^(TELEGRAF_SHA256_(AMD64|ARM64))=[0-9a-f]{64}$/\1=/' "$1"
+          }
+          pins "$DIR/binary-pins.env" > "$RUNNER_TEMP/new.txt"
+          if ! pins "$RUNNER_TEMP/dev.env" | cmp -s - "$RUNNER_TEMP/new.txt" \
+             || ! grep -qxF "TELEGRAF_VERSION=$OLD" "$RUNNER_TEMP/dev.env" \
+             || ! grep -qxF "TELEGRAF_VERSION=$NEW" "$DIR/binary-pins.env"; then
+            echo "::error::the update job's binary-pins.env is not dev's with $OLD moved to $NEW"
+            exit 1
+          fi
           major=false
           [ "${OLD%%.*}" = "${NEW%%.*}" ] || major=true
           base_tree=$(gh api "$api/commits/$BASE" --jq .tree.sha)
@@ -141,11 +157,23 @@ jobs:
 
           # The same update on the same commit is already proposed: leave it, or
           # the gates would start over every day.
-          state=$(gh pr list --head "$BRANCH" --base dev --state open --json headRefOid --jq '.[0].headRefOid // empty')
+          # `--head` also matches a fork's branch of that name.
+          state=$(gh pr list --head "$BRANCH" --base dev --state open --json headRefOid,isCrossRepository \
+                    --jq '[.[] | select(.isCrossRepository | not)][0].headRefOid // empty')
           if [ -n "$state" ]; then
             current=$(gh api "$api/commits/$state" --jq '[.tree.sha, .parents[0].sha] | join(" ")')
             if [ "$current" = "$tree $BASE" ]; then
               echo "Already proposed as $state."
+              # An earlier run can have failed between the PR and this.
+              if [ "$major" = true ]; then
+                gh pr edit "$BRANCH" --add-assignee "$OWNER"
+                exit 0
+              fi
+              auto=$(gh pr view "$BRANCH" --json autoMergeRequest --jq '.autoMergeRequest != null')
+              if [ "$auto" != true ]; then
+                gh pr merge "$BRANCH" --auto --squash --match-head-commit "$state"
+                echo "Auto-merge enabled for $state."
+              fi
               exit 0
             fi
           fi
@@ -162,8 +190,11 @@ jobs:
 
           # An auto-merge enabled for the previous content must not take this one,
           # which may be a major. Before the branch moves, and without `|| true`.
-          if [ -n "$state" ] && [ "$(gh pr view "$BRANCH" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
-            gh pr merge "$BRANCH" --disable-auto
+          # The answer in a variable first: inside `[ … ]` a failed `gh` would
+          # read as "none enabled".
+          if [ -n "$state" ]; then
+            auto=$(gh pr view "$BRANCH" --json autoMergeRequest --jq '.autoMergeRequest != null')
+            if [ "$auto" = true ]; then gh pr merge "$BRANCH" --disable-auto; fi
           fi
           if gh api "$api/ref/heads/${BRANCH}" --silent 2>/dev/null; then
             gh api -X PATCH "$api/refs/heads/${BRANCH}" -f sha="$commit" -F force=true --silent

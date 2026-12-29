@@ -184,6 +184,12 @@ jobs:
             echo "::error::base commit from the update job is not a SHA: '$BASE'"
             exit 1
           fi
+          # The lockfile crossed a job boundary, and this job holds the key.
+          if awk '/^source = / && $0 != "source = \"registry+https://github.com/rust-lang/crates.io-index\"" { bad = 1 }
+                  END { exit !bad }' "$LOCK"; then
+            echo "::error::the update job's Cargo.lock names a source other than crates.io"
+            exit 1
+          fi
           base_tree=$(gh api "$api/commits/$BASE" --jq .tree.sha)
 
           # The update list is the PR's substance: what moved, and what was

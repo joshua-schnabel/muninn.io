@@ -65,9 +65,10 @@ dockerfile_other=$(git diff --no-renames "$last" HEAD -- Dockerfile \
   || hold "the Dockerfile changed beyond its FROM lines since $last"
 
 # A release already under way is not started twice: the same version would
-# be computed again, and its branch and PR already exist.
-open_release=$(gh pr list --base main --state open --json headRefName \
-                 --jq '[.[] | select(.headRefName | startswith("release/"))] | length')
+# be computed again, and its branch and PR already exist. Not from a fork, whose
+# branch anybody can name `release/…`.
+open_release=$(gh pr list --base main --state open --json headRefName,isCrossRepository \
+                 --jq '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("release/")))] | length')
 [ "$open_release" = 0 ] || skip "a release PR into main is still open"
 git fetch -q --no-tags origin main
 [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-list -n1 "$last")" ] \
