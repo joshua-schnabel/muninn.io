@@ -18,8 +18,8 @@
 //!
 //! **A secret value never leaves this crate as a printable string.** Secrets are
 //! wrapped in [`secret::Secret`], whose `Debug` and `Display` render `***`; the
-//! real value is reachable only through an explicit accessor, called in exactly
-//! one place downstream. Errors name the *path* of a secret file, never its
+//! real value is reachable only through an explicit accessor, called where a
+//! value has to be written, sent or masked. Errors name the *path* of a secret file, never its
 //! contents — which is why [`error::MuninnError::Secret`] has no field that
 //! could hold a value.
 //!
@@ -44,6 +44,7 @@ pub mod duration;
 pub mod error;
 pub mod exit;
 pub mod secret;
+pub mod text;
 
 pub use config::Config;
 pub use error::{MuninnError, Result};

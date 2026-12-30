@@ -478,7 +478,7 @@ fn validate_outputs(cfg: &ConfigV1, warnings: &mut Vec<String>) -> Result<()> {
         if !o.influxdb.url.starts_with("http://") && !o.influxdb.url.starts_with("https://") {
             return Err(MuninnError::config(format!(
                 "outputs.influxdb.url '{}' must be an absolute URL starting with http:// or https://",
-                o.influxdb.url
+                without_userinfo(&o.influxdb.url)
             )));
         }
 
@@ -494,11 +494,19 @@ fn validate_outputs(cfg: &ConfigV1, warnings: &mut Vec<String>) -> Result<()> {
 
         validate_tls(&o.influxdb.tls, "outputs.influxdb.tls", warnings)?;
 
+        let shown = without_userinfo(&o.influxdb.url);
+        if shown != o.influxdb.url {
+            warnings.push(format!(
+                "outputs.influxdb.url '{shown}' carries a user name or password. A URL is not \
+                 treated as a secret: it is shown by `render-config` and may be logged. Remove \
+                 it and use outputs.influxdb.token_file"
+            ));
+        }
+
         if o.influxdb.url.starts_with("http://") {
             warnings.push(format!(
-                "outputs.influxdb.url '{}' is plaintext HTTP — the API token is sent with \
-                 every write and is readable by anyone on the path",
-                o.influxdb.url
+                "outputs.influxdb.url '{shown}' is plaintext HTTP — the API token is sent with \
+                 every write and is readable by anyone on the path"
             ));
         }
     }
@@ -556,7 +564,7 @@ fn validate_outputs(cfg: &ConfigV1, warnings: &mut Vec<String>) -> Result<()> {
             (None, None) => {}
         }
 
-        validate_server_tls(&o.prometheus.tls, "outputs.prometheus.tls")?;
+        validate_server_tls(&o.prometheus.tls, "outputs.prometheus.tls", warnings)?;
 
         // The asymmetry this closes: `outputs.influxdb` warns when its URL is
         // plaintext HTTP, because the token goes out with every write. The
@@ -581,7 +589,11 @@ fn validate_outputs(cfg: &ConfigV1, warnings: &mut Vec<String>) -> Result<()> {
 
 /// The listener's own TLS, which is not the client-side kind [`validate_tls`]
 /// checks. See `ServerTlsConfig` for why they are separate types.
-fn validate_server_tls(tls: &ServerTlsConfig, prefix: &str) -> Result<()> {
+fn validate_server_tls(
+    tls: &ServerTlsConfig,
+    prefix: &str,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
     // A certificate without its key cannot be served, and a key without its
     // certificate is meaningless. Either way the listener would silently stay
     // plaintext, which is the failure worth refusing: an operator who
@@ -629,10 +641,27 @@ fn validate_server_tls(tls: &ServerTlsConfig, prefix: &str) -> Result<()> {
                     "{prefix}.{key} '{p}' does not exist"
                 )));
             }
+            // A private key is a secret like a token: unreadable or empty stops
+            // the start here, and a mode too open is reported.
+            if key == "key_file" {
+                secret::validate_key_file(p, &format!("{prefix}.{key}"), warnings)?;
+            }
         }
     }
 
     Ok(())
+}
+
+/// The URL with `user:password@` masked, for a message.
+fn without_userinfo(url: &str) -> String {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let (scheme, rest) = url.split_at(start);
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}{}@{host}{path}", secret::MASK),
+        None => url.to_string(),
+    }
 }
 
 fn validate_tls(tls: &TlsConfig, prefix: &str, warnings: &mut Vec<String>) -> Result<()> {
@@ -668,6 +697,11 @@ fn validate_tls(tls: &TlsConfig, prefix: &str, warnings: &mut Vec<String>) -> Re
                 return Err(MuninnError::runtime(format!(
                     "{prefix}.{key} '{p}' does not exist"
                 )));
+            }
+            // A private key is a secret like a token: unreadable or empty stops
+            // the start here, and a mode too open is reported.
+            if key == "key_file" {
+                secret::validate_key_file(p, &format!("{prefix}.{key}"), warnings)?;
             }
         }
     }
