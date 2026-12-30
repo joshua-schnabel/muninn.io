@@ -2,10 +2,11 @@
 # Fetch the pinned Telegraf binary, verified against the checksum in
 # binary-pins.env.
 #
-#   bash scripts/fetch-telegraf.sh <destination-directory> [arch]
+#   bash scripts/fetch-telegraf.sh <destination-directory> [arch] [--scan-only]
 #
 # Prints the path to the extracted binary on stdout. `arch` defaults to the
-# host's, as Docker names it (amd64 / arm64).
+# host's, as Docker names it (amd64 / arm64). For a scan, pass the architecture
+# and --scan-only so the candidate never runs on the update runner.
 #
 # # Why this exists
 #
@@ -25,7 +26,7 @@ set -euo pipefail
 
 DEST="${1:-}"
 if [ -z "$DEST" ]; then
-    echo "usage: $0 <destination-directory> [arch]" >&2
+    echo "usage: $0 <destination-directory> [arch] [--scan-only]" >&2
     exit 2
 fi
 
@@ -73,5 +74,7 @@ tar -xzf "${WORK}/${FILE}" -C "$WORK"
 # The tarball lays out ./telegraf-<version>/usr/bin/telegraf.
 install -m 0755 "${WORK}/telegraf-${VERSION}/usr/bin/telegraf" "${DEST}/telegraf"
 
-"${DEST}/telegraf" version >&2
+if [ "${3:-}" != --scan-only ]; then
+    "${DEST}/telegraf" version >&2
+fi
 printf '%s\n' "${DEST}/telegraf"

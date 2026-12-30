@@ -6,7 +6,7 @@
 
 # The commit of pipeline-template this project was last synced with and audited
 # against, on 2026-12-30.
-standard: "05830966715988d77303aa696cf34ec565a35a69"
+standard: "99d01774741e174dead835759cdab1eac62f6a92"
 
 image:
   name: "muninn"
