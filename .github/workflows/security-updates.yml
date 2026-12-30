@@ -150,6 +150,13 @@ jobs:
             echo "::error::base commit from the update job is not a SHA: '$BASE'"
             exit 1
           fi
+          # The other job can write its outputs. Only the current dev head
+          # may supply the parent and tree of a commit signed by the app.
+          dev=$(gh api "$api/ref/heads/dev" --jq .object.sha)
+          if [ "$BASE" != "$dev" ]; then
+            echo "::error::the update is not based on the current dev head"
+            exit 1
+          fi
           # Third-party tools ran in the job these files come from, and this job
           # holds the key: compare them with `dev` before signing. Allowed are
           # another digest of the same base image tag, another release of the same
@@ -160,7 +167,11 @@ jobs:
               "repos/${GITHUB_REPOSITORY}/contents/$file?ref=$BASE" > "$RUNNER_TEMP/dev/$file"
           done
           refuse() { echo "::error::the update job's $1"; exit 1; }
-          images() { sed -E 's/^(FROM [^ @]+)@sha256:[0-9a-f]{64}( AS [a-z]+)?$/\1\2/' "$1"; }
+          # Replace only a complete digest with another valid digest. A missing
+          # or malformed pin must still differ from the original.
+          images() {
+            sed -E 's/^(FROM [^ @]+)@sha256:[0-9a-f]{64}( AS [a-z]+)?$/\1@sha256:0000000000000000000000000000000000000000000000000000000000000000\2/' "$1"
+          }
           pins() {
             sed -E 's/^(TELEGRAF_VERSION)=[0-9]+\.[0-9]+\.[0-9]+$/\1=/
                     s/^(TELEGRAF_SHA256_(AMD64|ARM64))=[0-9a-f]{64}$/\1=/' "$1"
@@ -178,12 +189,20 @@ jobs:
              || [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)" != "$new" ]; then
             refuse "binary-pins.env holds another major or an older version"
           fi
-          if awk '/^source = / && $0 != "source = \"registry+https://github.com/rust-lang/crates.io-index\"" { bad = 1 }
-                  END { exit !bad }' "$DIR/Cargo.lock"; then
-            refuse "Cargo.lock names a source other than crates.io"
-          fi
+          # TOML allows quoted keys and optional whitespace around '='.
+          # Parse the file so a different spelling cannot hide a source.
+          python3 - "$DIR/Cargo.lock" <<'PY'
+          import sys
+          import tomllib
+
+          with open(sys.argv[1], "rb") as lockfile:
+              packages = tomllib.load(lockfile)["package"]
+          registry = "registry+https://github.com/rust-lang/crates.io-index"
+          if not packages or any(pkg.get("source", registry) != registry for pkg in packages):
+              sys.exit("::error::expected a Cargo.lock with packages from crates.io or the workspace")
+          PY
           # Only the lines security-update.sh prints, and only if they look like one.
-          moved=$(grep -E '^(Updating|Adding|Removing|Downgrading) [A-Za-z0-9_-]+ v[0-9A-Za-z.+-]+( -> v[0-9A-Za-z.+-]+)?( \([A-Za-z0-9 .,:+-]+\))?$|^Updating telegraf [0-9.]+ -> [0-9.]+$|^Rebuilt base image [a-z0-9_/-]+:[A-Za-z0-9_.-]+$' "$DIR/moved.txt" || true)
+          moved=$(grep -E '^(Updating|Adding|Removing|Downgrading) [A-Za-z0-9_-]+ v[0-9A-Za-z.+-]+( -> v[0-9A-Za-z.+-]+)?( \([A-Za-z0-9 .,:+-]+\))?$|^Updating telegraf [0-9.]+ -> [0-9.]+$|^Rebuilt base image ([a-z0-9_./-]+:[A-Za-z0-9_.-]+|gcr\.io/distroless/[a-z0-9_-]+)$' "$DIR/moved.txt" || true)
 
           base_tree=$(gh api "$api/commits/$BASE" --jq .tree.sha)
           entries='[]'

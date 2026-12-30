@@ -984,7 +984,7 @@ jobs:
 
   # ── A test image of an unfinished feature, on request ─────────────────────
   # A feature reaches `dev` only when it is finished. Until then it can be tried
-  # out as `ghcr.io/…:<version>-<branch>`, for example `1.2.0-feature-new-output`.
+  # out as `ghcr.io/…:<version>-<branch>-<hash>`.
   #
   # ghcr.io only, with the run's own token: DOCKERHUB_TOKEN and the app keys are
   # in environments that admit no feature branch, and this must not change that.
@@ -1015,10 +1015,18 @@ jobs:
         run: |
           version=$(bash scripts/changelog-version.sh)
           slug=$(tr '[:upper:]' '[:lower:]' <<< "$BRANCH" | sed -E 's/[^a-z0-9]+/-/g; s/^-+//' | cut -c1-60 | sed -E 's/-+$//')
-          tag="$version-$slug"
           # The prefix alone would be a branch without a name.
-          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*-(feature|fix|chore)-[a-z0-9-]+$ ]]; then
-            echo "::error::no usable image tag for this branch: '$tag'"
+          if ! [[ "$slug" =~ ^(feature|fix|chore)-[a-z0-9-]+$ ]]; then
+            echo "::error::no usable image tag for this branch"
+            exit 1
+          fi
+          # Different names can share a slug after punctuation is folded or
+          # the name is cut short. Hash the original name, not the commit.
+          hash=$(printf '%s' "$BRANCH" | sha256sum | cut -c1-12)
+          tag="$version-$slug-$hash"
+          # Reserve room for the architecture suffix in the registry's tag limit.
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*-[a-z0-9-]+-[0-9a-f]{12}$ ]] || [ "${#tag}" -gt 121 ]; then
+            echo "::error::invalid or oversized branch image tag"
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -1047,7 +1055,9 @@ jobs:
             cd "$RUNNER_TEMP/images/image-linux-$arch"
             sha256sum -c image.tar.sha256
             skopeo copy --digestfile digest.txt docker-archive:image.tar "docker://$REPO:$TAG--$arch"
-            refs+=("$REPO@$(cat digest.txt)")
+            digest=$(cat digest.txt)
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::invalid image digest"; exit 1; }
+            refs+=("$REPO@$digest")
           done
           docker buildx imagetools create -t "$REPO:$TAG" "${refs[@]}"
           {

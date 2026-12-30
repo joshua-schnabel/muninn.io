@@ -19,9 +19,11 @@
 # ── Base image ────────────────────────────────────────────────────────────
 # If the image has a finding in an operating-system package, and the same tag,
 # rebuilt, no longer has it: the new digest, once it is 48 hours old, or at once
-# if a finding it clears is critical. The age is the time the tag was last
-# pushed, asked of Docker Hub; the date inside the image can be days older. The
-# compiler image is not looked at, it does not ship.
+# if a finding it clears is critical. Docker Hub reports the last tag push.
+# GCR reports when the manifest was uploaded, which can predate a tag move.
+# Without a tag push time only a critical fix can move a Distroless pin.
+# The compiler image does not ship. muninn's base comes from Docker Hub; the
+# Distroless branch is the standard's.
 #
 # ── Telegraf ──────────────────────────────────────────────────────────────
 # If the image has a finding in Telegraf: the same two attempts as for a crate,
@@ -42,8 +44,9 @@ set -euo pipefail
 
 report=${1:?usage: security-update.sh <trivy.json> <moved file>}
 moved=${2:?usage: security-update.sh <trivy.json> <moved file>}
+script_dir=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/security-findings.sh
-source "$(dirname "$0")/security-findings.sh"
+source "$script_dir/security-findings.sh"
 
 export CARGO_TERM_COLOR=never
 # Never above `rust-version`; see lockfile-maintenance.yml.
@@ -69,6 +72,9 @@ keys() { cut -f1,2 "$1" | sort -u; }
 attempt() {
   local age=$1 crate=$2 specs ids rc=0
   mapfile -t specs < <(awk -F'\t' -v c="$crate" '$2 == c { print $2 "@" $3 }' "$work/now" | sort -u)
+  # A previous update may already have fixed this transitive dependency.
+  # With no package arguments Cargo would update the entire workspace.
+  [ "${#specs[@]}" -gt 0 ] || return 0
   cp Cargo.lock "$work/lock"
   if CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE=$age cargo update "${specs[@]}" > "$work/log" 2>&1; then
     # `|| exit`: the caller's `||` switches `set -e` off in here.
@@ -119,27 +125,45 @@ done
 image_findings "$report" os-pkgs | sort -u > "$work/os"
 if [ -s "$work/os" ]; then
   from=$(grep -E '^FROM ' Dockerfile | tail -n 1 | awk '{ print $2 }')
-  if ! [[ $from =~ ^([a-z0-9][a-z0-9_/-]*):([A-Za-z0-9_][A-Za-z0-9_.-]*)@(sha256:[0-9a-f]{64})$ ]]; then
-    echo "::error::the last FROM line is not a Docker Hub <image>:<tag>@<digest>"
+  if [[ $from =~ ^(gcr\.io/distroless/[a-z0-9][a-z0-9_-]*)(:([A-Za-z0-9_][A-Za-z0-9_.-]*))?@(sha256:[0-9a-f]{64})$ ]]; then
+    image=${BASH_REMATCH[1]}
+    tag=${BASH_REMATCH[3]:-${DISTROLESS_TAG:-}}
+    old=${BASH_REMATCH[4]}
+    [[ $tag =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "::error::set DISTROLESS_TAG for a digest-only pin"; exit 1; }
+    curl -fsS --retry 3 "https://gcr.io/v2/${image#gcr.io/}/tags/list" > "$work/tags.json"
+    # GCR lists tags by manifest. Require exactly one index for the tag.
+    new=$(jq -er --arg tag "$tag" '
+      [.manifest | to_entries[] | select(.value.tag | index($tag))]
+      | select(length == 1) | .[0]
+      | select(.value.mediaType == "application/vnd.oci.image.index.v1+json"
+            or .value.mediaType == "application/vnd.docker.distribution.manifest.list.v2+json")
+      | .key' "$work/tags.json")
+    published=
+  elif [[ $from =~ ^([a-z0-9][a-z0-9_/-]*):([A-Za-z0-9_][A-Za-z0-9_.-]*)@(sha256:[0-9a-f]{64})$ ]]; then
+    image=${BASH_REMATCH[1]}
+    tag=${BASH_REMATCH[2]}
+    old=${BASH_REMATCH[3]}
+    case $image in */*) path=$image ;; *) path=library/$image ;; esac
+    curl -fsS --retry 3 "https://hub.docker.com/v2/repositories/$path/tags/$tag" > "$work/tag.json"
+    new=$(jq -r .digest "$work/tag.json")
+    pushed=$(jq -r .tag_last_pushed "$work/tag.json")
+    [[ $pushed =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] || { echo "::error::missing tag push time"; exit 1; }
+    published=$(date -u -d "$pushed" +%s)
+  else
+    echo "::error::unsupported base image reference in the last FROM line"
     exit 1
   fi
-  image=${BASH_REMATCH[1]}
-  tag=${BASH_REMATCH[2]}
-  old=${BASH_REMATCH[3]}
-  case $image in */*) path=$image ;; *) path=library/$image ;; esac
-  curl -fsS --retry 3 "https://hub.docker.com/v2/repositories/$path/tags/$tag" > "$work/tag.json"
-  new=$(jq -r .digest "$work/tag.json")
-  pushed=$(jq -r .tag_last_pushed "$work/tag.json")
-  if ! [[ $new =~ ^sha256:[0-9a-f]{64}$ && $pushed =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]]; then
-    echo "::error::Docker Hub gave no digest and date for $image:$tag"
+  ref=${from%@*}
+  if ! [[ $new =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "::error::invalid registry digest for $ref"
     exit 1
   fi
   if [ "$new" = "$old" ]; then
-    echo "$image:$tag has not been rebuilt; nothing to take."
+    echo "$ref has not been rebuilt; nothing to take."
   else
     scan() {
       trivy image --quiet --format json --severity CRITICAL,HIGH --ignore-unfixed \
-        --ignorefile .trivyignore.yaml --output "$2" "$image:$tag@$1"
+        --ignorefile .trivyignore.yaml --output "$2" "$ref@$1"
     }
     scan "$old" "$work/old.json"
     scan "$new" "$work/new.json"
@@ -149,24 +173,23 @@ if [ -s "$work/os" ]; then
     # severity is part of the line; the same package keeps it across builds.
     comm -12 "$work/os" "$work/oldbase" | comm -23 - "$work/newbase" > "$work/cleared"
     take=false
-    age=$(( $(date -u +%s) - $(date -u -d "$pushed" +%s) ))
     if [ ! -s "$work/cleared" ]; then
-      echo "$image:$tag was rebuilt, but the new build does not help."
-    elif [ "$age" -ge 172800 ]; then
+      echo "$ref was rebuilt, but the new build does not help."
+    elif [ -n "$published" ] && [ "$(( $(date -u +%s) - published ))" -ge 172800 ]; then
       take=true
     else
       rc=0
       any_critical "$work/cleared" || rc=$?
       case $rc in
         0) take=true ;;
-        1) echo "$image:$tag was rebuilt less than 48 hours ago; not critical, so it waits." ;;
+        1) echo "$ref has no confirmed 48-hour tag age and clears no critical finding." ;;
         *) exit 1 ;;
       esac
     fi
     if [ "$take" = true ]; then
       # Every stage on the same tag, so that they stay on one build.
-      sed -i "s|^\(FROM ${image}:${tag}\)@${old}|\1@${new}|" Dockerfile
-      echo "Rebuilt base image $image:$tag" | tee -a "$moved"
+      sed -i "s|^\(FROM ${ref//./\\.}\)@${old}|\1@${new}|" Dockerfile
+      echo "Rebuilt base image $ref" | tee -a "$moved"
     fi
   fi
 fi
@@ -179,16 +202,16 @@ image_findings "$report" gobinary | sort -u > "$work/telegraf"
 # try_telegraf <hours>
 try_telegraf() {
   local new old rc=0
-  new=$(bash "$findings_dir/binary-pins.sh" newest "$1") || exit 1
+  new=$(bash "$script_dir/binary-pins.sh" newest "$1") || exit 1
   if [ -z "$new" ]; then
     echo "Telegraf: no newer release that is $1 hours old."
     return 1
   fi
-  old=$(bash "$findings_dir/binary-pins.sh" get TELEGRAF_VERSION) || exit 1
+  old=$(bash "$script_dir/binary-pins.sh" get TELEGRAF_VERSION) || exit 1
   cp binary-pins.env "$work/pins"
-  bash "$findings_dir/binary-pins.sh" set "$new" || exit 1
+  bash "$script_dir/binary-pins.sh" set "$new" || exit 1
   rm -rf "$work/rootfs"
-  bash "$findings_dir/fetch-telegraf.sh" "$work/rootfs" amd64 > /dev/null || exit 1
+  bash "$script_dir/fetch-telegraf.sh" "$work/rootfs" amd64 --scan-only > /dev/null || exit 1
   trivy rootfs --quiet --scanners vuln --format json --severity CRITICAL,HIGH --ignore-unfixed \
     --ignorefile .trivyignore.yaml --output "$work/telegraf.json" "$work/rootfs" || exit 1
   # A binary without readable modules would look clean.

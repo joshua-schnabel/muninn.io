@@ -482,8 +482,10 @@ question open in favour of a ghcr-only setup needing no secrets.
 
 Actions → *CI* → *Run workflow*, choose the branch and tick **image**. After both
 gates have passed, the run publishes
-`ghcr.io/joshua-schnabel/muninn.io:<version>-<branch>` for both architectures, for
-example `1.2.0-feature-new-output`, and shows the `docker pull` line in its summary.
+`ghcr.io/joshua-schnabel/muninn.io:<version>-<branch>-<hash>` for both architectures, for
+example `1.2.0-feature-new-output-46692d469fe3`, and shows the `docker pull` line in its
+summary. The hash is taken from the branch name, so two branches whose names shorten to
+the same text do not overwrite each other's image.
 
 - For branches named `feature/…`, `fix/…` or `chore/…`. On `dev` and `main` the box
   does nothing; they publish on every push.
