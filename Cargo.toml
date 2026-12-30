@@ -113,7 +113,6 @@ libc = "0.2"
 
 # ── Errors ─────────────────────────────────────────────────────────────────
 thiserror = "2"
-anyhow = "1"
 
 # ── Test helpers (available workspace-wide) ────────────────────────────────
 # Snapshot tests for the generated Telegraf configuration. A generated config is

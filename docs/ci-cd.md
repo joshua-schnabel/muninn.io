@@ -80,7 +80,7 @@ names deliberately carry no prefix; see "Repository settings" below.
 
 | Job | Runs | Blocks on |
 |---|---|---|
-| `check` | The version-ordering tests, `cargo fmt --check`, `cargo clippy -D warnings -W deprecated` | any warning except a deprecation |
+| `check` | The version-ordering tests, `cargo fmt --check`, `cargo clippy -D warnings -W deprecated`, `cargo lint-code` | any warning except a deprecation; an unargued `unwrap()`, `panic!` or `unsafe` outside the tests |
 | `test` | `cargo test --workspace --locked` on stable and beta | stable only — beta is a non-blocking canary for the next compiler |
 | `supply-chain` | `cargo deny check`, retried if the advisory-database fetch hangs | disallowed licences, banned crates, unknown registries; advisories by [gate mode](#the-two-gate-modes) |
 | `coverage` | `cargo llvm-cov --fail-under-lines` | workspace line coverage under the floor |

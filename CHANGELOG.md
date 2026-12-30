@@ -16,6 +16,10 @@ The release pipeline reads the version from this file — see
 - **A password in `outputs.influxdb.url` causes a warning** and is masked in messages. Use `token_file` instead.
 - **Text from Telegraf, apt, the Docker daemon or a registry can no longer control the terminal or forge a log line.** Control characters are shown as escapes.
 
+### Changed
+
+- **CI now rejects code that could abort muninn on an expected failure.** The rule existed, but nothing checked it. Behaviour is unchanged.
+
 ## [1.1.4] - 2026-12-30
 
 ### Security

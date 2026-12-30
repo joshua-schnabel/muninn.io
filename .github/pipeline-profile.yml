@@ -4,9 +4,9 @@
 # No workflow reads it. Everything here is public information: names, never
 # secrets. The format is specified in pipeline-template's standard/profile.md.
 
-# The commit of pipeline-template this project was last audited against, on
-# 2026-12-28.
-standard: "319e1f44a40acd9da997bb79c87e1ea6617b14f1"
+# The commit of pipeline-template this project was last synced with and audited
+# against, on 2026-12-30.
+standard: "77794c1b26d44a1c1e4796b92eb80bce89626409"
 
 image:
   name: "muninn"
@@ -31,6 +31,9 @@ workspace:
   crate_prefix: "muninn"
   source_dirs: ["muninn/src", "crates"]
 
+# Each names a file in the standard's languages/ directory.
+languages: ["rust"]
+
 docs:
   pipeline: "docs/ci-cd.md"
   workflows: "docs/workflows.md"
@@ -41,7 +44,4 @@ docs:
 
 # Deliberate deviations from the standard. An audit reports these as N/A with
 # the reason instead of FAIL.
-deviations:
-  - id: SET-07
-    reason: "Docker Hub cannot limit a personal access token to one repository; that takes an organization access token on a paid plan. The token is limited to read, write and delete and exists only in the registry environment. docs/ci-cd.md states the remaining risk."
-    decided: "2026-12-28"
+deviations: []

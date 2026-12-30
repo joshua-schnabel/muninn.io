@@ -1015,7 +1015,10 @@ impl Scratch {
 
         // `mut` is only used by the unix block below; on a developer's Windows
         // machine that block is compiled out and the binding is not mutated.
-        #[cfg_attr(not(unix), allow(unused_mut))]
+        #[cfg_attr(
+            not(unix),
+            allow(unused_mut, reason = "only the unix block below mutates it")
+        )]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {

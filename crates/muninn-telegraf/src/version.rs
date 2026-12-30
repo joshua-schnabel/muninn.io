@@ -26,6 +26,10 @@ pub const EXPECTED_VERSION: &str = pinned_version(include_str!("../../../binary-
 ///
 /// Evaluated by the compiler: a file without that line does not build, which is
 /// why the panic is acceptable here.
+#[expect(
+    clippy::panic,
+    reason = "evaluated by the compiler: it fails the build, not the program"
+)]
 const fn pinned_version(pins: &str) -> &str {
     const KEY: &[u8] = b"TELEGRAF_VERSION=";
     let bytes = pins.as_bytes();
