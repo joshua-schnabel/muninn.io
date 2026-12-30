@@ -10,6 +10,10 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+### Security
+
+- **The automatic merge of workflow action updates is stricter and now works after the 48-hour wait.** An update that changes anything beyond the version of an action goes to the maintainer. The image itself is unchanged.
+
 ## [1.1.3] - 2026-12-30
 
 ### Security

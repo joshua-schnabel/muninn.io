@@ -260,6 +260,10 @@ response, and a hand-written fake agrees with whoever wrote it. Only
   style`. End commit bodies with the `Co-Authored-By` trailer.
 - Commit messages explain **why**, and state what was verified. "Verified: X
   passes" beats "should work".
+- **Pipeline standard.** After every release, whenever `standard:` in
+  `.github/pipeline-profile.yml` is more than 30 days behind pipeline-template's
+  `main`, and when Joshua says the standard changed, run the `pipeline-sync`
+  skill. It proposes one pull request and moves the marker.
 
 ---
 
