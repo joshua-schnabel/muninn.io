@@ -10,6 +10,12 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+### Security
+
+- **A private key file is checked like any other secret.** One that is empty or unreadable stops the start with an error that names it, and one that others can read causes a warning.
+- **A password in `outputs.influxdb.url` causes a warning** and is masked in messages. Use `token_file` instead.
+- **Error text from apt, the Docker daemon or a registry can no longer control the terminal** when `update-check` or `image-check` is run by hand.
+
 ## [1.1.4] - 2026-12-30
 
 ### Security

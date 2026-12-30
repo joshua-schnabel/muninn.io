@@ -42,17 +42,7 @@ impl Secret {
         let path = path.as_ref();
         let display = path.display().to_string();
 
-        let raw = std::fs::read_to_string(path).map_err(|e| MuninnError::Secret {
-            path: display.clone(),
-            message: match e.kind() {
-                std::io::ErrorKind::NotFound => "file does not exist".to_string(),
-                std::io::ErrorKind::PermissionDenied => "file is not readable".to_string(),
-                // Not `{e}` verbatim for the common cases above: the OS message
-                // ("No such file or directory (os error 2)") is noisier than the
-                // one thing the operator needs to know.
-                _ => e.to_string(),
-            },
-        })?;
+        let raw = std::fs::read_to_string(path).map_err(|e| read_error(&display, &e))?;
 
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -268,6 +258,43 @@ pub fn validate_file(path: &str, field: &str, warnings: &mut Vec<String>) -> Res
     Ok(())
 }
 
+fn read_error(path: &str, e: &std::io::Error) -> MuninnError {
+    MuninnError::Secret {
+        path: path.to_string(),
+        message: match e.kind() {
+            std::io::ErrorKind::NotFound => "file does not exist".to_string(),
+            std::io::ErrorKind::PermissionDenied => "file is not readable".to_string(),
+            // Not `{e}` verbatim for the common cases above: the OS message
+            // ("No such file or directory (os error 2)") is noisier than the
+            // one thing the operator needs to know.
+            _ => e.to_string(),
+        },
+    }
+}
+
+/// Check a configured private key file, as [`validate_file`] does a credential.
+///
+/// No length rule: that one is about masking a value in Telegraf's output, and
+/// a key is handed to Telegraf by path, so muninn never holds it. For the same
+/// reason its content is not judged beyond being there: a PEM file may carry
+/// comments in any encoding.
+///
+/// No configuration that ever worked is refused. Telegraf runs as the same user
+/// and cannot serve or connect with a key it cannot read or that is empty.
+pub fn validate_key_file(path: &str, field: &str, warnings: &mut Vec<String>) -> Result<()> {
+    let content = std::fs::read(path).map_err(|e| read_error(path, &e))?;
+    if content.trim_ascii().is_empty() {
+        return Err(MuninnError::Secret {
+            path: path.to_string(),
+            message: "file is empty".to_string(),
+        });
+    }
+    if let Some(warning) = permission_warning(path, field) {
+        warnings.push(warning);
+    }
+    Ok(())
+}
+
 /// The warning for a secret file readable by anyone but its owner, if any.
 ///
 /// A warning, not a refusal. A read-only bind mount can carry permissions the
@@ -453,6 +480,42 @@ mod tests {
         assert!(!err.to_string().contains("hunter2"));
         // And the path, which is safe and necessary, is present.
         assert!(err.to_string().contains(&f.path().display().to_string()));
+    }
+
+    /// The same for a file that has content: it is refused for its length, and
+    /// the message must not quote what it refused.
+    #[test]
+    fn a_refused_secret_is_not_echoed_in_the_error() {
+        let f = file_with("hunter2");
+        let path = f.path().display().to_string();
+        let err = validate_file(&path, "outputs.influxdb.token_file", &mut Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains("hunter2"), "leaked: {err}");
+        assert!(err.contains(&path), "got: {err}");
+    }
+
+    #[test]
+    fn an_empty_key_file_is_an_error() {
+        let f = file_with("\n");
+        let path = f.path().display().to_string();
+        let err = validate_key_file(&path, "outputs.influxdb.tls.key_file", &mut Vec::new());
+        assert!(matches!(err, Err(MuninnError::Secret { .. })), "{err:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_others_can_read_is_warned_about() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let f = file_with("---key---");
+        std::fs::set_permissions(f.path(), std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut warnings = Vec::new();
+        let path = f.path().display().to_string();
+        validate_key_file(&path, "outputs.prometheus.tls.key_file", &mut warnings).unwrap();
+        assert!(
+            warnings.len() == 1 && warnings[0].contains("outputs.prometheus.tls.key_file"),
+            "got: {warnings:?}"
+        );
     }
 
     // ── Redactor ────────────────────────────────────────────────────────────

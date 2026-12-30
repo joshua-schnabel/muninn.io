@@ -437,10 +437,25 @@ fn update_check(hostfs: Option<&std::path::Path>, security_metric: bool) {
     if let Some(detail) = &report.detail {
         // Telegraf logs the plugin's stderr, so this is where an operator finds
         // the path or the apt error behind a low-cardinality reason tag.
-        eprintln!("muninn: update check: {detail}");
+        eprintln!("muninn: update check: {}", printable(detail));
     }
 
     print!("{}", report.line_protocol(security_metric));
+}
+
+/// Text from outside, on its way to a terminal: control characters are shown as
+/// escapes instead of being obeyed.
+///
+/// The detail of a failed check quotes apt, the Docker daemon or, through it, a
+/// registry. `tracing` escapes what goes through it; these lines do not.
+fn printable(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            let escaped = c.is_control().then(|| c.escape_default());
+            let plain = (!c.is_control()).then_some(c);
+            escaped.into_iter().flatten().chain(plain)
+        })
+        .collect()
 }
 
 /// Report, per running container, whether a newer image is available under
@@ -473,13 +488,15 @@ fn image_check(
     );
 
     if let Some(detail) = &report.detail {
-        eprintln!("muninn: image update check: {detail}");
+        eprintln!("muninn: image update check: {}", printable(detail));
     }
     for c in &report.containers {
         if let Some(detail) = &c.detail {
             eprintln!(
-                "muninn: image update check: container '{}' ({}): {detail}",
-                c.name, c.image
+                "muninn: image update check: container '{}' ({}): {}",
+                printable(&c.name),
+                printable(&c.image),
+                printable(detail)
             );
         }
     }
@@ -644,6 +661,15 @@ mod tests {
     fn join_names_an_empty_list_rather_than_printing_nothing() {
         assert_eq!(join(&[]), "none");
         assert_eq!(join(&["cpu", "memory"]), "cpu, memory");
+    }
+
+    #[test]
+    fn control_characters_from_outside_are_shown_rather_than_obeyed() {
+        assert_eq!(
+            printable("denied\u{1b}[31m\r\nmuninn: all fine\u{9b}2J"),
+            r"denied\u{1b}[31m\r\nmuninn: all fine\u{9b}2J"
+        );
+        assert_eq!(printable("größe \"a\\b\""), "größe \"a\\b\"");
     }
 
     /// The tmpfs the deployment provides is the one writable directory in the

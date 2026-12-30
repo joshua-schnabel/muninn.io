@@ -1598,3 +1598,55 @@ fn debug_and_quiet_are_never_both_set() {
         assert!(!(debug && quiet), "{level:?} sets both flags");
     }
 }
+
+/// Both listeners' and clients' keys, through the whole pipeline.
+#[test]
+fn an_empty_private_key_file_is_rejected() {
+    let cert = token_file("---cert---");
+    let key = token_file("");
+    rejects(
+        &with(&prometheus_with(&format!(
+            "    tls:\n      cert_file: \"{}\"\n      key_file: \"{}\"\n",
+            path_of(&cert),
+            path_of(&key)
+        ))),
+        "file is empty",
+    );
+    let token = token_file("s3cret-token-value");
+    rejects(
+        &with(&format!(
+            "{}    tls:\n      cert_file: \"{}\"\n      key_file: \"{}\"\n",
+            influx_block(&path_of(&token), None),
+            path_of(&cert),
+            path_of(&key)
+        )),
+        "file is empty",
+    );
+}
+
+/// A URL is not a secret to muninn, so a password in one would be shown.
+#[test]
+fn credentials_in_the_influxdb_url_are_warned_about_and_never_echoed() {
+    let t = token_file("s3cret-token-value");
+    let yaml = |url: &str| {
+        with(&influx_block(&path_of(&t), None)).replace("https://influx.example:8086", url)
+    };
+    let w = warnings_of(&yaml("http://admin:p4ss@w0rd@influx.example:8086/x@y"));
+    assert!(
+        w.iter().any(|s| s.contains("user name or password")),
+        "{w:?}"
+    );
+    assert!(w.iter().any(|s| s.contains("plaintext HTTP")), "{w:?}");
+    assert!(
+        !w.iter().any(|s| s.contains("p4ss") || s.contains("w0rd")),
+        "leaked: {w:?}"
+    );
+    let msg = rejects(
+        &yaml("ftp://admin:p4ssw0rd@influx.example"),
+        "outputs.influxdb.url",
+    );
+    assert!(!msg.contains("p4ssw0rd"), "leaked: {msg}");
+    // An `@` in the path is no credential.
+    let w = warnings_of(&yaml("https://influx.example:8086/x@y"));
+    assert!(!w.iter().any(|s| s.contains("user name")), "{w:?}");
+}
