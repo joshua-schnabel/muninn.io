@@ -19,6 +19,7 @@ use std::process::Stdio;
 
 use muninn_core::error::{MuninnError, Result};
 use muninn_core::secret::Redactor;
+use muninn_core::text::printable;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tracing::{error, info, warn};
@@ -329,7 +330,7 @@ impl Telegraf {
 ///
 /// The `redactor` is the point, and it is not decoration. Everything muninn
 /// formats itself is covered by `Secret`'s type-level redaction — printing one
-/// requires `.expose()`, and there is exactly one such call. None of that
+/// requires `.expose()`, which a search finds. None of that
 /// argument reaches text that arrives *already formatted* from another process,
 /// and the configuration Telegraf is reading holds resolved secrets (ADR-0003).
 ///
@@ -350,7 +351,9 @@ where
             if line.trim().is_empty() {
                 continue;
             }
-            let line = redactor.apply(&line);
+            // Escaped after redaction: an escape inside a secret would keep the
+            // redactor from recognising it.
+            let line = printable(&redactor.apply(&line));
             // Telegraf prefixes its own level: "E!" error, "W!" warning, "I!"
             // info, "D!" debug. Mapping them keeps a Telegraf error visible as an
             // error in muninn's output rather than flattened to info — and

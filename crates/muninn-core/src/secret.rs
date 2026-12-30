@@ -66,9 +66,10 @@ impl Secret {
 
     /// The real value.
     ///
-    /// Named to be conspicuous in review and greppable in audit. It is called in
-    /// exactly one place in production code: the Telegraf renderer, writing the
-    /// ephemeral configuration Telegraf reads.
+    /// Named to be conspicuous in review and greppable in audit. In
+    /// production code it is called by the Telegraf renderer, writing the
+    /// ephemeral configuration; by the registry client, authenticating; and by
+    /// this crate, to fill the [`Redactor`] and to check a value's length.
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -114,7 +115,7 @@ pub const MIN_SECRET_LEN: usize = 8;
 /// # Why this exists at all
 ///
 /// [`Secret`]'s redaction is a property of the *type*: to print one you have to
-/// call [`Secret::expose`], and there is exactly one such call. That argument
+/// call [`Secret::expose`], which a search finds. That argument
 /// covers everything muninn formats itself — and covers nothing at all in text
 /// that arrives already formatted from somewhere else.
 ///

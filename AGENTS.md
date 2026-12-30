@@ -219,8 +219,8 @@ response, and a hand-written fake agrees with whoever wrote it. Only
 - **Config:** every struct carries `#[serde(deny_unknown_fields)]`. A typo'd key
   must fail the load. Durations are `30s`/`5m`/`1h`, never bare integers.
 - **Secrets:** file paths only, never inline values. Wrapped in a type whose
-  `Debug` and `Display` render `***`, with `expose()` called in exactly one
-  place. Errors name the path, never the contents.
+  `Debug` and `Display` render `***`, with `expose()` called only
+  where a value has to be written, sent or masked. Errors name the path, never the contents.
 - **Async:** single tokio runtime; long-running components are `tokio::spawn`ed;
   `tokio::select!` multiplexes shutdown with timers; `#[tokio::test]` for async
   tests.
