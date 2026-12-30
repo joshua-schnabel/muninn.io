@@ -48,6 +48,11 @@ It runs the suite in the same `rust:*-slim` builder the Dockerfile pins, against
 the Telegraf binary taken from the pinned image, so the tests see the same
 versions the artefact ships.
 
+**A test that cannot run says so.** One that needs Telegraf is skipped on a
+machine without it and fails in CI, where it must run. One that needs the host's
+root at `/hostfs` is marked `#[ignore]`, so the result counts it as ignored, and
+this script runs it.
+
 This is not belt-and-braces. The first time the suite ran under Linux it found a
 real bug: signal handlers were installed inside the supervise loop, leaving a
 window during startup where SIGTERM still had its default disposition and killed

@@ -20,10 +20,11 @@
 
 set -euo pipefail
 
-RUST_IMAGE="rust:1.88-slim"
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# The builder the Dockerfile pins, digest included, so there is one pin.
+RUST_IMAGE="$(sed -nE 's/^FROM (rust:[^ ]+) AS builder.*/\1/p' Dockerfile)"
+[ -n "$RUST_IMAGE" ] || { echo "no 'FROM rust:… AS builder' in the Dockerfile" >&2; exit 1; }
 TELEGRAF_VERSION="$(bash scripts/binary-pins.sh get TELEGRAF_VERSION)"
 
 [ -n "${MSYSTEM:-}" ] && export MSYS_NO_PATHCONV=1
@@ -79,5 +80,5 @@ docker run --rm \
         # Telegraf without killing muninn.
         apt-get update -qq >/dev/null 2>&1
         apt-get install -y -qq procps >/dev/null 2>&1
-        cargo test ${*:---workspace} --locked -- --test-threads=2
+        cargo test ${*:---workspace} --locked -- --test-threads=2 --include-ignored
     "
