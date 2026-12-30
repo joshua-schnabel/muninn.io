@@ -10,6 +10,8 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-30
+
 ### Security
 
 - **A private key file is checked like any other secret.** One that is empty or unreadable stops the start with an error that names it, and one that others can read causes a warning.
@@ -732,7 +734,8 @@ project brief:
 - There is no `inputs.load`; the `load` and `system` modules merge into one
   plugin instance.
 
-[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.5...HEAD
+[1.1.5]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.5
 [1.1.4]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.4
 [1.1.3]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.3
 [1.1.2]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.2
