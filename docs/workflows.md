@@ -402,7 +402,8 @@ locked crate that is younger than that, because Cargo would downgrade it.
 
 - The job that resolves has no key, and the job that holds the key checks nothing
   out and runs no third-party action. It signs only on top of the current `dev`; if
-  `dev` moved in the meantime the run fails and has to be started again. The same
+  `dev` moved in the meantime the run fails. The next scheduled run tries again, or
+  start a new one: *Re-run failed jobs* reuses the old commit and fails too. The same
   holds for `security-updates.yml`, `binary-pins.yml` and `tool-pins.yml`.
 - The branch is moved by force. A commit pushed to it by hand is lost.
 
