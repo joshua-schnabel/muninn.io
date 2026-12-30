@@ -506,33 +506,6 @@ modules:
 | `interval` | duration | `1h` | Own schedule — package state changes slowly and the check is comparatively expensive |
 | `security_only_metric` | boolean | `true` | Report the security subset alongside the total |
 
-**Private registries need a credential, and this is not optional.** The daemon
-does the network work but holds none of its own: `docker login` writes to the
-*client's* `~/.docker/config.json`, and the Docker CLI passes the credential to
-the daemon per request. muninn replaces the CLI on this path, so it has to be
-given one too. A host where `docker pull` succeeds by hand tells you nothing
-about what muninn can resolve — that assumption is what ADR-0013 originally
-recorded, and cell I11 of `scripts/image-updates-test.sh` disproved it.
-
-```yaml
-registry_auth:
-  - registry: registry.example.com
-    username: robot
-    password_file: /run/secrets/registry-password
-```
-
-`registry` is the host exactly as it appears in an image reference: no scheme,
-no repository path, with the port when there is one, and `docker.io` for Docker
-Hub — including for images written unqualified as `alpine:3.19`. Public
-registries need no entry; muninn sends no credential when nothing matches,
-which is what keeps an anonymous lookup working.
-
-`password_file` is a path, never a password. It is read inside the process that
-performs the check, so the value never reaches the generated Telegraf
-configuration nor any command line. A file that cannot be read drops that one
-entry with a log line naming the registry and the path — never the contents —
-and the containers on that registry then report `distribution_query_failed`.
-
 **Renders to** `[[inputs.exec]]` with `data_format = "influx"`, running
 
 ```toml
@@ -831,8 +804,8 @@ Every registry speaks HTTPS, and muninn has never been a TLS client — see the
 note next to `openssl` in `deny.toml`. Rather than adding a TLS stack for one
 module, this module asks the *Docker daemon* to resolve the tag against the
 registry (`GET /distribution/{name}/json`), the same way `docker pull` would,
-without pulling. The daemon does the TLS handshake, in its own process, with
-whatever registry credentials the host is already configured with. muninn stays
+without pulling. The daemon does the TLS handshake, in its own process, with the
+credential muninn passes along from `registry_auth`, if there is one. muninn stays
 a plaintext HTTP client talking to the same socket, or the same proxy, the
 `docker` module already reaches. The full reasoning, including what was
 rejected, is [ADR-0013](adr/0013-image-updates-via-docker-api.md).
@@ -928,7 +901,7 @@ Per container (`muninn_container_image_updates`):
 | `no_repo_digest` | the daemon recorded no digest at all for the running image | expected for a locally built image on the classic image store, or one from `docker load`; nothing to fix |
 | `no_matching_repo_digest` | the daemon recorded digests, but none for this repository | usually a `docker tag` onto an image pulled under a different name |
 | `image_inspect_failed` | `GET /images/{id}/json` failed | see stderr; the image may have been removed since the container started |
-| `distribution_query_failed` | the daemon could not resolve the tag against the registry | unreachable registry, a tag that no longer exists, authentication the daemon does not have, or a `registry_timeout` too short for the round trip |
+| `distribution_query_failed` | the daemon could not resolve the tag against the registry | unreachable registry, a tag that no longer exists, a missing or rejected `registry_auth` credential, or a `registry_timeout` too short for the round trip |
 | `budget_exceeded` | the run ran out of time before reaching this container | narrow `container_include`/`container_exclude`, or raise `interval` — the budget is half of it |
 
 Repository names are normalised before they are compared, so a container
@@ -971,12 +944,12 @@ pulls per 6 hours per IP, and a manifest lookup counts against it — one reason
 `interval` defaults to `1h`, like [updates](#updates), and why validation
 refuses anything under a minute.
 
-**Only public images are verified.** A private registry the *host* is already
-configured to pull from should work through the daemon's own credentials with
-no change to muninn, but that path has not been measured the way
-[the updates module's evidence](updates-evidence.md) measured Debian and
-Ubuntu hosts. See [ADR-0013](adr/0013-image-updates-via-docker-api.md),
-[R9](risks.md) and [`roadmap.md`](roadmap.md).
+**Private registries are verified against one kind.** Cells I11 to I13 of
+`scripts/image-updates-test.sh` run against a local registry that requires a
+user name and password: an image is judged, and a rejected credential or an
+absent repository gives a reason and no verdict. Hosted private registries have
+not been measured. See
+[ADR-0013](adr/0013-image-updates-via-docker-api.md) and [R9](risks.md).
 
 ### Checking it against a real daemon
 
