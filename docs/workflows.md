@@ -255,7 +255,13 @@ Dependabot alerts — so the step always skipped.
   Advisory Database lists something for the old version and nothing for the new
   one, the release's tag points at the proposed SHA, and nothing but `uses:` lines
   changed. A tag that is not part of an immutable release can be moved, so for a
-  third party the 48 hours then also count from the pull request.
+  third party the 48 hours then also count from the pull request. The script is
+  read from the base commit, so a PR cannot bring its own.
+- An action that was too young is looked at again like a crate, but
+  `dev-catchup.yml` starts the PR's CI again first. Once every check is green
+  there is nothing to queue for; `gh` would merge directly, and GitHub does not
+  let `GITHUB_TOKEN` merge a changed workflow that way. An auto-merge that GitHub
+  completes itself is allowed.
 - A **base image** is classified from the Dockerfile's diff, because
   `fetch-metadata` misreads a `FROM` with tag and digest. Only the digest
   changed: patch. Same image, first number and suffix: minor. Anything else
@@ -269,8 +275,8 @@ Dependabot alerts — so the step always skipped.
 
 ### 3. Assign what is left
 
-A PR that was not queued is assigned to you, with a comment that says why: a
-third-party action, a major, a security update younger than 48 hours, or a run
+A PR that was not queued is assigned to you, with a comment that says why: an
+action update that needs a decision, a major, a security update younger than 48 hours, or a run
 that failed. GitHub notifies an assignee, by mail if your notification settings
 say so. A routine crate bump or an action that is only too young is not
 assigned.
