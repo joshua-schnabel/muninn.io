@@ -413,8 +413,10 @@ release still has, it calls `release-dispatch.yml` for a patch release, with the
 same rules and gates as on Friday. `dev-catchup.yml` starts it within the hour
 once a `dev` commit with changed dependencies is green.
 
-**A feature on `dev` holds it.** The run then fails and the watchdog reports it:
-releasing is your decision.
+**A finished feature on `dev` that is not released yet holds it.** The run then
+fails and the watchdog reports it: releasing is your decision. There is no way
+around `dev` on purpose, `main` changes only through it. That is why a feature
+stays on its branch until it is finished.
 
 ### `binary-pins.yml` — Telegraf
 

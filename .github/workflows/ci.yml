@@ -21,7 +21,15 @@ on:
   # as a push GITHUB_TOKEN caused, which starts nothing. A dispatch on `dev`
   # publishes like a push to `dev`. On any other ref it only runs the gates, and
   # `tag` admits no dispatch at all.
+  #
+  # `image` is for trying out a feature before it is merged: started on its
+  # branch, the run also publishes a test image (job `branch-image`).
   workflow_dispatch:
+    inputs:
+      image:
+        description: "On a feature, fix or chore branch: publish a test image to ghcr.io"
+        type: boolean
+        default: false
 
 # Cancel superseded PR runs. Never cancel a push run — it may be mid-publish.
 concurrency:
@@ -968,6 +976,81 @@ jobs:
             echo "::error::image gate failed: $(echo "$bad" | tr '\n' ' ')"
             exit 1
           fi
+
+  # ── A test image of an unfinished feature, on request ─────────────────────
+  # A feature reaches `dev` only when it is finished. Until then it can be tried
+  # out as `ghcr.io/…:<version>-<branch>`, for example `1.2.0-feature-new-output`.
+  #
+  # ghcr.io only, with the run's own token: DOCKERHUB_TOKEN and the app keys are
+  # in environments that admit no feature branch, and this must not change that.
+  # The image passed both gates, like any other, but has no provenance: it is not
+  # a release. The tag moves with every run on the branch and always carries the
+  # branch, so it can be neither `:dev`, `:latest` nor a version.
+  branch-image:
+    name: Branch · Publish test image
+    runs-on: ubuntu-latest
+    needs: [image-gate]
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.image &&
+      (startsWith(github.ref, 'refs/heads/feature/') ||
+       startsWith(github.ref, 'refs/heads/fix/') ||
+       startsWith(github.ref, 'refs/heads/chore/'))
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Name the image after the branch
+        id: name
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          version=$(bash scripts/changelog-version.sh)
+          slug=$(tr '[:upper:]' '[:lower:]' <<< "$BRANCH" | sed -E 's/[^a-z0-9]+/-/g; s/^-+//' | cut -c1-60 | sed -E 's/-+$//')
+          tag="$version-$slug"
+          # The prefix alone would be a branch without a name.
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*-(feature|fix|chore)-[a-z0-9-]+$ ]]; then
+            echo "::error::no usable image tag for this branch: '$tag'"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Download the tested images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-linux-*
+          path: ${{ runner.temp }}/images
+      - name: Install skopeo
+        run: sudo apt-get update && sudo apt-get install -y skopeo
+      - name: Push both architectures and join them
+        env:
+          REPO: ghcr.io/${{ github.repository_owner }}/muninn.io
+          TAG: ${{ steps.name.outputs.tag }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # In Docker's own file, because buildx needs the login as well.
+          export REGISTRY_AUTH_FILE="$HOME/.docker/config.json"
+          mkdir -p "$HOME/.docker"
+          trap 'skopeo logout ghcr.io' EXIT
+          printenv GHCR_TOKEN | skopeo login --username "$GHCR_USER" --password-stdin ghcr.io
+          refs=()
+          for arch in amd64 arm64; do
+            cd "$RUNNER_TEMP/images/image-linux-$arch"
+            sha256sum -c image.tar.sha256
+            skopeo copy --digestfile digest.txt docker-archive:image.tar "docker://$REPO:$TAG-$arch"
+            refs+=("$REPO@$(cat digest.txt)")
+          done
+          docker buildx imagetools create -t "$REPO:$TAG" "${refs[@]}"
+          {
+            echo "## Test image"
+            echo
+            echo '```'
+            echo "docker pull $REPO:$TAG"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ── Push the scanned+tested bytes by digest (push events only) ────────────
   # Skopeo copies straight from the artifact tarball — the exact bytes that scan,
