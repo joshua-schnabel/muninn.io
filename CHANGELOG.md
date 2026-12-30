@@ -10,6 +10,8 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-30
+
 ### Security
 
 - **The automatic merge of workflow action updates is stricter and now works after the 48-hour wait.** An update that changes anything beyond the version of an action goes to the maintainer. The image itself is unchanged.
@@ -720,7 +722,8 @@ project brief:
 - There is no `inputs.load`; the `load` and `system` modules merge into one
   plugin instance.
 
-[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.4
 [1.1.3]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.3
 [1.1.2]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.2
 [1.1.1]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.1
