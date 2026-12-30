@@ -54,9 +54,17 @@ cov-ci       = "llvm-cov --workspace --lcov --output-path lcov.info --fail-under
 
 # ── Code quality ─────────────────────────────────────────────────────────────
 # cargo lint                clippy over everything, warnings are errors except deprecations
+# cargo lint-code           what product code may not do, tests left out: unwrap(),
+#                           expect(), panic!, unsafe, an #[allow] with no reason.
+#                           An exception: #[expect(clippy::…, reason = "…")] there
 # cargo lint-fix            apply clippy's automatic fixes
 # cargo fmt-check           check formatting without writing (what CI runs)
 lint         = "clippy --workspace --all-targets --all-features -- -D warnings -W deprecated"
+lint-code    = """clippy --workspace --lib --bins --all-features --locked --keep-going -- \
+  -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
+  -D clippy::unreachable -D clippy::todo -D clippy::unimplemented \
+  -D unsafe_code -D clippy::undocumented_unsafe_blocks \
+  -D clippy::allow_attributes_without_reason"""
 lint-fix     = "clippy --workspace --all-targets --all-features --fix --allow-dirty"
 fmt-check    = "fmt --all -- --check"
 

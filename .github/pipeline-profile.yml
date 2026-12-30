@@ -31,6 +31,9 @@ workspace:
   crate_prefix: "muninn"
   source_dirs: ["muninn/src", "crates"]
 
+# Each names a file in the standard's languages/ directory.
+languages: ["rust"]
+
 docs:
   pipeline: "docs/ci-cd.md"
   workflows: "docs/workflows.md"

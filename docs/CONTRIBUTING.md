@@ -57,6 +57,7 @@ Run these before opening a PR:
 ```bash
 cargo fmt --all -- --check
 cargo lint          # clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
+cargo lint-code     # no unwrap(), expect(), panic! or unsafe outside the tests
 cargo t-all         # test --workspace
 cargo audit-all     # deny check
 cargo cov-ci        # coverage gate over the workspace's lines
@@ -74,8 +75,8 @@ same thing `cargo fmt` would have said in one second.
 review, ask for a test before approving.
 
 **No `unwrap()`, `expect()` or `panic!` in non-test code.** Return a `Result` and
-propagate. Panics are for tests and genuinely unreachable invariants, with a
-comment saying why it is unreachable.
+propagate. Panics are for tests and genuinely unreachable invariants, marked with
+`#[expect(…, reason = "…")]` that says why. `cargo lint-code` checks this in CI.
 
 **Fix clippy, do not silence it.** If an `#[allow]` is genuinely needed, give a
 one-line reason.

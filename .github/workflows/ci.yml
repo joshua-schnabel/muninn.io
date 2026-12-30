@@ -140,6 +140,11 @@ jobs:
       # one wins for that lint.
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
+      # A second run without the tests, which may do what this denies: unwrap(),
+      # expect(), panic!, unsafe. The list of lints is the alias's, in
+      # .cargo/config.toml, so a local run cannot differ from this one.
+      - name: cargo lint-code
+        run: cargo lint-code
 
   # ── Source: Tests (stable + beta) ─────────────────────────────────────────
   test:
