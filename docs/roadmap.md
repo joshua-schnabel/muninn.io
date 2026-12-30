@@ -29,10 +29,7 @@ when it is built, because a release freezes them.
 
 - **Container health.** `inputs.docker` already emits it, with restart count and
   out-of-memory kills, so the `docker` module should deliver it today. Missing
-  are the documentation and a test. The same change should correct
-  [`modules.md`](modules.md): two passages still say the host's own registry
-  login is enough for `image_updates`, and the `registry_auth` text also sits
-  under `updates`.
+  are the documentation and a test.
 - **Reboot required.** Part of `updates`. `/run/reboot-required` alone is not
   enough: Debian does not always create it, so its absence is not evidence. The
   running kernel has to be compared with the newest installed one as well.
