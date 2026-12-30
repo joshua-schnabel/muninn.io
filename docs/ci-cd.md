@@ -478,6 +478,22 @@ question open in favour of a ghcr-only setup needing no secrets.
 `publish` needs `packages: write` for ghcr; `attest` needs `id-token: write` and
 `attestations: write`, in a job of its own; `scan` needs `security-events: write` for SARIF upload.
 
+## A test image of a branch
+
+Actions → *CI* → *Run workflow*, choose the branch and tick **image**. After both
+gates have passed, the run publishes
+`ghcr.io/joshua-schnabel/muninn.io:<version>-<branch>` for both architectures, for
+example `1.2.0-feature-new-output`, and shows the `docker pull` line in its summary.
+
+- For branches named `feature/…`, `fix/…` or `chore/…`. On `dev` and `main` the box
+  does nothing; they publish on every push.
+- The gates are strict here, as on the way to `main`: a known vulnerability with a
+  fix stops the image even if the branch did not bring it in.
+- Only on ghcr.io, with the run's own token. No feature branch can reach the Docker
+  Hub token.
+- No provenance and no release. The next run on the branch overwrites the tag.
+- Nothing deletes these images. Remove old ones under *Packages* on GitHub.
+
 ## Dependencies
 
 **Dependabot** for Cargo crates, GitHub Actions and the Dockerfile's base
