@@ -40,8 +40,9 @@ Each job has one responsibility, and the pipeline runs in three stages —
 Job display names carry the stage as a prefix; the gates themselves do not, and
 must not (they are the required checks). `needs` orders everything.
 
-1. **`check`** — the tests of `scripts/release-version.py`, `cargo fmt --check`
-   and `cargo clippy -D warnings -W deprecated`.
+1. **`check`** — the tests of `scripts/release-version.py`, `cargo fmt --check`,
+   `cargo clippy -D warnings -W deprecated`, and `cargo lint-code`, which denies
+   `unwrap()`, `expect()`, `panic!` and `unsafe` outside the tests.
 2. **`test`** — `cargo test --workspace --locked` on stable **and** beta. Beta is
    a non-blocking canary. It fetches the pinned Telegraf binary first, without
    which the unix-only tests skip loudly.

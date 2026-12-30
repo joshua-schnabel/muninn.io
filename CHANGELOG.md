@@ -10,6 +10,10 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+### Changed
+
+- **CI now rejects code that could abort muninn on an expected failure.** The rule existed, but nothing checked it. Behaviour is unchanged.
+
 ## [1.1.4] - 2026-12-30
 
 ### Security
