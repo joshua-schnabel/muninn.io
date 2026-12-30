@@ -1036,11 +1036,12 @@ jobs:
           mkdir -p "$HOME/.docker"
           trap 'skopeo logout ghcr.io' EXIT
           printenv GHCR_TOKEN | skopeo login --username "$GHCR_USER" --password-stdin ghcr.io
+          # Two hyphens: no branch's own tag can hold them (see the step above).
           refs=()
           for arch in amd64 arm64; do
             cd "$RUNNER_TEMP/images/image-linux-$arch"
             sha256sum -c image.tar.sha256
-            skopeo copy --digestfile digest.txt docker-archive:image.tar "docker://$REPO:$TAG-$arch"
+            skopeo copy --digestfile digest.txt docker-archive:image.tar "docker://$REPO:$TAG--$arch"
             refs+=("$REPO@$(cat digest.txt)")
           done
           docker buildx imagetools create -t "$REPO:$TAG" "${refs[@]}"

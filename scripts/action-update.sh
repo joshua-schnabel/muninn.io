@@ -49,32 +49,93 @@ finish() { echo "verdict=$1" >> "$out"; exit 0; }
 review() { echo "Left for review: $*"; finish review; }
 
 # ── What the diff changes ───────────────────────────────────────────────────
-# Only `uses:` lines with a full SHA and a full version, in workflow files.
-# Anything else in the pull request is not Dependabot's bump.
-grep -E '^(\+\+\+|---) ' "$diff" > "$work/files" || review "the diff names no file"
-if grep -qvE '^(\+\+\+ b|--- a)/\.github/(workflows|actions)/[A-Za-z0-9._/-]+\.ya?ml$' "$work/files"; then
-  review "it changes something besides workflows"
-fi
-grep -E '^[-+]' "$diff" | grep -vE '^(\+\+\+ b|--- a)/' > "$work/lines" || review "it changes nothing"
-line='^([-+]) *(- )?uses: ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[A-Za-z0-9_./-]+)?@([0-9a-f]{40}) # v([0-9]+\.[0-9]+\.[0-9]+)$'
-while IFS= read -r text; do
-  [[ ${text%$'\r'} =~ $line ]] || review "a changed line is not a pinned action with a full version"
-  printf '%s\t%s\t%s\t%s\t%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]:--}" \
+# Only `uses:` lines with a full SHA and a full version, in workflow files, each
+# replaced in its place by another version of the same action. Every line of the
+# diff has to be of a known kind: a rename, a mode change, a new or a binary file
+# shows in no `+` or `-` line, and is not Dependabot's bump.
+file_re='^diff --git a/(\.github/(workflows|actions)/[A-Za-z0-9._/-]+\.ya?ml) b/(.+)$'
+line_re='^( *(- )?uses: )([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[A-Za-z0-9_./-]+)?@([0-9a-f]{40}) # v([0-9]+\.[0-9]+\.[0-9]+)$'
+
+# pin <- or +> <line>: the place it is in goes to $place, the rest to the list.
+pin() {
+  [[ $2 =~ $line_re ]] || review "a changed line is not a pinned action with a full version"
+  place="${BASH_REMATCH[1]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]:--}" \
     "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]}" >> "$work/pins"
-done < "$work/lines"
-# Every line that goes has one of the same action that comes: no step is added,
-# and no action is exchanged for another.
-side() { awk -F'\t' -v s="$1" '$1 == s { print $2 $3 }' "$work/pins" | sort; }
-[ "$(side -)" = "$(side +)" ] || review "it does more than move actions to another version"
+}
+# At the end of each block of changed lines: as many came as went, in order.
+removed=()
+added=()
+settle_block() {
+  local n place before
+  [ "${#removed[@]}" = "${#added[@]}" ] || review "it does more than move actions to another version"
+  for n in "${!removed[@]}"; do
+    pin - "${removed[$n]}"
+    before=$place
+    pin + "${added[$n]}"
+    [ "$before" = "$place" ] || review "it does more than move actions to another version"
+  done
+  removed=()
+  added=()
+}
+
+expect="file"
+path=
+while IFS= read -r text || [ -n "$text" ]; do
+  text=${text%$'\r'}
+  case $expect in
+    index)
+      [[ $text =~ ^index\ [0-9a-f]+\.\.[0-9a-f]+\ 100644$ ]] || review "it does more to a file than change lines"
+      expect=old; continue ;;
+    old)
+      [ "$text" = "--- a/$path" ] || review "it does more to a file than change lines"
+      expect=new; continue ;;
+    new)
+      [ "$text" = "+++ b/$path" ] || review "it does more to a file than change lines"
+      expect=hunk; continue ;;
+    hunk)
+      [[ $text == "@@ "* ]] || review "a file in the diff has no changed line"
+      expect=lines; continue ;;
+    lines)
+      case $text in
+        -*) if [ "${#added[@]}" -gt 0 ]; then settle_block; fi
+            removed+=("${text#-}"); continue ;;
+        +*) added+=("${text#+}"); continue ;;
+        " "*|"") settle_block; continue ;;
+        "@@ "*) settle_block; continue ;;
+        "\\ No newline at end of file") continue ;;
+      esac
+      settle_block ;;
+  esac
+  # Only the start of the next file is left.
+  if ! [[ $text =~ $file_re ]] || [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[3]}" ]; then
+    review "it changes something besides workflows"
+  fi
+  path=${BASH_REMATCH[1]}
+  expect=index
+done < "$diff"
+[ "$expect" = lines ] || review "the diff is empty or incomplete"
+settle_block
+[ -s "$work/pins" ] || review "it changes nothing"
 
 # ── What the API says about each action ─────────────────────────────────────
 now=$(date -u +%s)
-settled() { [ $(( now - $(date -u -d "$1" +%s) )) -ge 172800 ]; }
+settled() {
+  local since
+  # `exit`, not `return`: a date that cannot be read is not an old one.
+  since=$(date -u -d "$1" +%s) || exit 1
+  [ $(( now - since )) -ge 172800 ]
+}
 
-# severities <action> <version>: one per advisory that affects the version.
+# severities <action> <version>: one per advisory that affects the version. An
+# advisory can name an action below the repository, so those used are asked for too.
 severities() {
-  gh api "advisories?ecosystem=actions&affects=$1@$2&per_page=100" \
-    --jq '.[] | select(.withdrawn_at == null) | .severity'
+  local name names
+  names=$(awk -F'\t' -v a="$1" '$2 == a { print a; if ($3 != "-") print a $3 }' "$work/pins" | sort -u) || return 1
+  for name in $names; do
+    gh api "advisories?ecosystem=actions&affects=$name@$2&per_page=100" \
+      --jq '.[] | select(.withdrawn_at == null) | .severity' || return 1
+  done
 }
 
 # release <action> <version>: publication date and immutability; nothing if
@@ -117,6 +178,9 @@ for action in $(cut -f2 "$work/pins" | sort -u); do
       review "$action does not move to a newer version"
     fi
     before=$(severities "$action" "$old")
+    if [ -z "$before" ] && [ -n "$after" ]; then
+      review "$action would move to a version with a known vulnerability"
+    fi
     if [ -n "$before" ] && [ -z "$after" ]; then
       fixes=true
       if grep -qx critical <<< "$before"; then critical=true; fi

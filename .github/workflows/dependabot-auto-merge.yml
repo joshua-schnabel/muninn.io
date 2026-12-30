@@ -260,26 +260,25 @@ jobs:
           echo "fetch-metadata said '$META_TYPE'; the Dockerfile says semver-$type"
           echo "update-type=version-update:semver-$type" >> "$GITHUB_OUTPUT"
 
-      # The scripts of the base commit: `dev`'s, whatever the PR contains.
-      - name: Check out the script that judges an action
-        if: &action >-
-          github.event.pull_request.base.ref == 'dev' &&
-          startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
+      # The script is the base commit's: `dev`'s, whatever the PR contains. Read
+      # through the API rather than checked out, because this file is the PR's own:
+      # an action used here would already run in the version the PR proposes.
       - name: May these actions move unattended?
         id: actions
-        if: *action
+        if: >-
+          github.event.pull_request.base.ref == 'dev' &&
+          startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/${GITHUB_REPOSITORY}/contents/scripts/action-update.sh?ref=$BASE_SHA" > "$RUNNER_TEMP/action-update.sh"
           gh pr diff "$PR_URL" > "$RUNNER_TEMP/actions.diff"
           seen=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$HEAD_SHA" --jq .commit.committer.date)
-          bash scripts/action-update.sh "$RUNNER_TEMP/actions.diff" "$seen"
+          bash "$RUNNER_TEMP/action-update.sh" "$RUNNER_TEMP/actions.diff" "$seen"
 
       # Dependabot's cooldown covers the version it picks, not the one that
       # lands in Cargo.lock: it runs `cargo update -p <crate>`, which takes the
@@ -354,6 +353,11 @@ jobs:
           contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'),
                    steps.docker.outputs.update-type || steps.meta.outputs.update-type)
         # `--match-head-commit`: what was judged above is what merges.
+        #
+        # For an action this works only while a required check is still running.
+        # Otherwise `gh` merges directly, and GitHub refuses GITHUB_TOKEN a merge
+        # that changes a workflow; an auto-merge it carries out itself later is
+        # allowed. dev-catchup.yml therefore starts CI again first.
         run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
