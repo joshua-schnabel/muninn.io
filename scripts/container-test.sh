@@ -32,6 +32,8 @@ passed=0; failed=0
 pass() { echo "${GREEN}✓${NC} $*"; passed=$((passed + 1)); }
 fail() { echo "${RED}✗${NC} $*"; failed=$((failed + 1)); }
 info() { echo "${YELLOW}→${NC} $*"; }
+# Part of a test that cannot run here. In CI it has to.
+skip() { if [ -n "${CI:-}" ]; then fail "must run in CI: $*"; else info "     skipped: $*"; fi; }
 
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native "$WORK")"
@@ -401,7 +403,7 @@ if has_socket; then
         docker logs muninn-test 2>&1 | tail -20
     fi
 else
-    info "     skipped the live-socket half: the daemon has no unix socket to mount"
+    skip "the live-socket half, the daemon has no unix socket to mount"
 fi
 
 # ── 10. The recommended deployment: through a socket proxy ───────────────────
@@ -469,7 +471,7 @@ if has_socket && docker pull -q "$PROXY_IMAGE" >/dev/null 2>&1; then
     docker rm -f muninn-proxy >/dev/null 2>&1 || true
     docker network rm muninn-test-net >/dev/null 2>&1 || true
 else
-    info "     skipped: no unix socket, or ${PROXY_IMAGE} could not be pulled"
+    skip "no unix socket, or ${PROXY_IMAGE} could not be pulled"
 fi
 
 cleanup
