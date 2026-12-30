@@ -86,9 +86,11 @@ full pipeline is green
 that passes every gate would land without a human reading it. It is bounded by a
 48-hour minimum age for every release taken except a fix for a critical
 vulnerability, by `cargo deny`'s advisory gate, and by the fact that `dev` is not `main` — but it is a real trade and it
-is a deliberate one. Major bumps always wait for a human, and so does every
+is a deliberate one. Major bumps always wait for a human, and so does a
 third-party action: it runs inside the jobs that hold the registry and release
-credentials, where a crate or a base image never does.
+credentials, where a crate or a base image never does. The exception is a patch or
+minor that fixes a known vulnerability of an action: it merges unread after 48
+hours, because staying on the vulnerable version is the greater risk.
 
 ## Out of scope
 

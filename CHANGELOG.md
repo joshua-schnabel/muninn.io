@@ -10,6 +10,10 @@ The release pipeline reads the version from this file — see
 
 ## [Unreleased]
 
+### Security
+
+- **A security fix for a third-party workflow action no longer waits for the maintainer.** It merges once it is 48 hours old and every gate passes. Any other update of such an action is still read by a person.
+
 ## [1.1.2] - 2026-12-29
 
 ### Changed
