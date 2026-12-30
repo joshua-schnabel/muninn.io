@@ -8,6 +8,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 The release pipeline reads the version from this file — see
 [`docs/ci-cd.md`](docs/ci-cd.md). Never hand-push a `v*` tag.
 
+## [1.1.3] - 2026-12-30
+
+### Security
+
+- **A security fix for a third-party workflow action no longer waits for the maintainer.** It merges once it is 48 hours old and every gate passes. Any other update of such an action is still read by a person.
+
 ## [1.1.2] - 2026-12-29
 
 ### Changed
@@ -708,7 +714,8 @@ project brief:
 - There is no `inputs.load`; the `load` and `system` modules merge into one
   plugin instance.
 
-[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.3
 [1.1.2]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.2
 [1.1.1]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.0

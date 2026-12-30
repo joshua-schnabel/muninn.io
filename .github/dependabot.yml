@@ -99,7 +99,8 @@ updates:
   # ── GitHub Actions pinned in .github/workflows ────────────────────────────
   # Two groups. GitHub's own actions (`actions/*`, `github/*`) are auto-merged
   # like crates — their publisher is the platform the pipeline already trusts
-  # with every secret. Third-party actions stay a review: some run in jobs that
+  # with every secret. Third-party actions stay a review, except a fix
+  # for a known vulnerability (scripts/action-update.sh): some run in jobs that
   # hold credentials, and a compromised release would run there unread. A
   # dependency matches the first group whose pattern fits, so the order matters.
   #

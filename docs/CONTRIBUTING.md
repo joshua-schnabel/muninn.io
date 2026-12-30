@@ -20,7 +20,11 @@ feature/   fix/   chore/   docs/   test/
 ```
 
 Flow: `feature/* → dev` (squash merge) → `main` (merge commit). No direct pushes
-to `dev` or `main`.
+to `dev` or `main`, and nothing reaches `main` except through `dev`.
+
+Merge a feature into `dev` when it is finished, not before: `dev` is what gets
+tested and released. To try an unfinished one, build a
+[test image of its branch](ci-cd.md#a-test-image-of-a-branch).
 
 ## Commits
 

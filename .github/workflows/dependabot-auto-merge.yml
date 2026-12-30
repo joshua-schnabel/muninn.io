@@ -5,11 +5,13 @@ name: Dependabot
 #
 #   1. retarget  — move a security update off `main` and onto `dev`
 #   2. auto-merge — queue patch/minor bumps once the required checks are green
-#                   (crates, base images, and GitHub's own actions)
+#                   (crates, base images, GitHub's own actions, and anybody
+#                   else's if the update fixes a known vulnerability)
 #   3. assign     — whatever is left waits for the maintainer, and says so
 #
-# Auto-merge only ever touches patch/minor, and only crates that are at least
-# 48 hours old.
+# Auto-merge only ever touches patch/minor, and only crates and actions that are
+# at least 48 hours old. The one exception: a fix for a critical vulnerability
+# in one of GitHub's own actions.
 # Major bumps stay open for review: CI green does not prove a major has no
 # breaking runtime behaviour the tests miss. What "green" means here is unusually
 # strong: the full pipeline builds the image, scans it, runs the stack against a
@@ -147,7 +149,8 @@ jobs:
       # `base.ref == 'dev'` is what keeps a just-retargeted PR out: at this
       # point the event payload still says `main`.
       #
-      # Third-party GitHub Actions updates are never auto-merged. An action is code that
+      # Third-party GitHub Actions updates wait for the maintainer, unless they
+      # fix a known vulnerability. An action is code that
       # runs inside the jobs that hold credentials — `push` and `publish` with
       # DOCKERHUB_TOKEN; `tag`, `prepare-dev` and `release-dispatch` with the
       # release app's key; lockfile-maintenance's `propose` with
@@ -170,9 +173,11 @@ jobs:
       # platform that already holds every secret this pipeline has, so reading
       # their diff buys little, and a person reviewing every one was what kept
       # updates from flowing. dependabot.yml groups them apart from the rest.
-      # Recognised from fetch-metadata's dependency names, every one of which
-      # has to be GitHub's — not from the group's branch name, which says
-      # nothing about a security update opened for a single action.
+      #
+      # The other exception, of 2026-12-28: an update that fixes a known
+      # vulnerability, 48 hours after its publication. Staying on the vulnerable
+      # version is then the greater risk. scripts/action-update.sh decides both
+      # from the diff and GitHub's API.
       #
       # The merge GitHub performs later counts as GITHUB_TOKEN's, because this
       # token enabled it, so the push to `dev` starts no workflow. A Dependabot
@@ -255,23 +260,26 @@ jobs:
           echo "fetch-metadata said '$META_TYPE'; the Dockerfile says semver-$type"
           echo "update-type=version-update:semver-$type" >> "$GITHUB_OUTPUT"
 
-      - name: Are all the actions GitHub's own?
+      # The scripts of the base commit: `dev`'s, whatever the PR contains.
+      - name: Check out the script that judges an action
+        if: &action >-
+          github.event.pull_request.base.ref == 'dev' &&
+          startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: May these actions move unattended?
         id: actions
-        if: startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')
+        if: *action
         env:
-          NAMES: ${{ steps.meta.outputs.dependency-names }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          owned=true
-          IFS=',' read -ra names <<< "$NAMES"
-          [ "${#names[@]}" -gt 0 ] || owned=false
-          for name in "${names[@]}"; do
-            name=${name# }
-            case $name in
-              actions/*|github/*) echo "GitHub's own: $name" ;;
-              *) echo "Third-party, left for review: $name"; owned=false ;;
-            esac
-          done
-          echo "github-owned=$owned" >> "$GITHUB_OUTPUT"
+          gh pr diff "$PR_URL" > "$RUNNER_TEMP/actions.diff"
+          seen=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$HEAD_SHA" --jq .commit.committer.date)
+          bash scripts/action-update.sh "$RUNNER_TEMP/actions.diff" "$seen"
 
       # Dependabot's cooldown covers the version it picks, not the one that
       # lands in Cargo.lock: it runs `cargo update -p <crate>`, which takes the
@@ -335,16 +343,17 @@ jobs:
           done < <(comm -13 "$RUNNER_TEMP/base" "$RUNNER_TEMP/head")
           echo "young=$young" >> "$GITHUB_OUTPUT"
 
-      - name: Enable auto-merge (patch/minor; of the actions, GitHub's own only)
+      - name: Enable auto-merge
         id: queue
         if: >-
           github.event.pull_request.base.ref == 'dev' &&
           (!startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/') ||
-           steps.actions.outputs.github-owned == 'true') &&
+           steps.actions.outputs.verdict == 'queue') &&
           (!startsWith(github.event.pull_request.head.ref, 'dependabot/cargo/') ||
            steps.age.outputs.young == '0') &&
           contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'),
                    steps.docker.outputs.update-type || steps.meta.outputs.update-type)
+        # `--match-head-commit`: what was judged above is what merges.
         run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -354,8 +363,8 @@ jobs:
       # ── 3. What is left waits for the maintainer ──────────────────────────
       # Assigned rather than only left open: GitHub notifies an assignee, by
       # mail if the account is set up for it. Once per PR. A routine crate bump
-      # that is merely too young is not assigned; it resolves itself. A run whose
-      # checks failed is: otherwise nobody would hear of it for days.
+      # or an action that is merely too young is not assigned; it resolves itself.
+      # A run whose checks failed is: otherwise nobody would hear of it for days.
       #
       # The text says what kind of decision it is and never which vulnerability
       # an update fixes. A security update is recognised by the comment the
@@ -366,8 +375,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
           STATUS: ${{ job.status }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          OWNED: ${{ steps.actions.outputs.github-owned }}
+          ACTIONS: ${{ steps.actions.outputs.verdict }}
           YOUNG: ${{ steps.age.outputs.young }}
           TYPE: ${{ steps.docker.outputs.update-type || steps.meta.outputs.update-type }}
         run: |
@@ -376,8 +384,8 @@ jobs:
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("Retargeted from"))) | .id')
           if [ "$STATUS" != success ]; then
             reason="The run that decides about it failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          elif [[ $HEAD_REF == dependabot/github_actions/* && $OWNED != true ]]; then
-            reason="It updates a third-party action, which runs beside credentials."
+          elif [ "$ACTIONS" = review ]; then
+            reason="It updates a workflow action in a way that needs a decision; the run's log says why: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           elif [[ $TYPE != version-update:semver-patch && $TYPE != version-update:semver-minor ]]; then
             reason="It is a major update, or one that could not be classified as patch or minor."
           elif [ "$YOUNG" = 1 ] && [ -n "$security" ]; then

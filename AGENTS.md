@@ -247,6 +247,11 @@ response, and a hand-written fake agrees with whoever wrote it. Only
 - Branch off `dev` with a valid prefix: `feature/` · `fix/` · `chore/` · `docs/`
   · `test/`. A branch that does not match the prefix is **auto-deleted** by
   `auto-pr.yml`.
+- **`dev` takes finished work only.** It is what gets tested and released, and an
+  unfinished feature there holds every automatic release, a security fix included.
+  Until then a feature lives on its own branch; to try it out, start *CI* there by
+  hand with **image** ticked ([`docs/ci-cd.md`](docs/ci-cd.md#a-test-image-of-a-branch)).
+- **`main` changes only through `dev`**, without exception.
 - **Open the pull request yourself** — `gh pr create --base dev`. No workflow
   opens one for you.
 - Flow: `feature/* → dev` (squash) → `main` (merge commit). No direct pushes

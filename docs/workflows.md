@@ -13,7 +13,7 @@ The pipeline's rationale and the repository settings it needs are
 | `security.yml` | every PR · every push | ShellCheck, actionlint, Semgrep SAST |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps; assign the rest to the maintainer |
-| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for; look again at a crate update that was too young; start `security-release.yml` |
+| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for; look again at a crate or action update that was too young; start `security-release.yml` |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
 | `release-dispatch.yml` | manual, owner-only · Fridays | One-click release: pick patch/minor/major; automatic when only dependencies moved |
 | `lockfile-maintenance.yml` | Mondays · manual | A full `cargo update` to releases at least 48 hours old, as one auto-merging PR |
@@ -244,10 +244,18 @@ Dependabot alerts — so the step always skipped.
   later, through `dev-catchup.yml`.
 - **Major** bumps are left for review. Each gets a PR of its own, so it does not
   hold back the patch and minor updates of its ecosystem.
-- **Third-party GitHub Actions** are never queued, whatever their semver step.
+- **Third-party GitHub Actions** are left for review, whatever their semver step.
   An action runs inside the jobs that hold credentials, and pinning by SHA does
   not help against a malicious new release whose SHA Dependabot proposes itself.
-  `actions/*` and `github/*` are queued like crates.
+  The exception is a patch or minor that fixes a known vulnerability: queued once
+  it is 48 hours old, at any severity.
+- `actions/*` and `github/*` are queued like crates, 48 hours old, or at once for
+  a critical fix.
+- `scripts/action-update.sh` decides both, from the diff and GitHub's API: the
+  Advisory Database lists something for the old version and nothing for the new
+  one, the release's tag points at the proposed SHA, and nothing but `uses:` lines
+  changed. A tag that is not part of an immutable release can be moved, so for a
+  third party the 48 hours then also count from the pull request.
 - A **base image** is classified from the Dockerfile's diff, because
   `fetch-metadata` misreads a `FROM` with tag and digest. Only the digest
   changed: patch. Same image, first number and suffix: minor. Anything else
@@ -264,7 +272,8 @@ Dependabot alerts — so the step always skipped.
 A PR that was not queued is assigned to you, with a comment that says why: a
 third-party action, a major, a security update younger than 48 hours, or a run
 that failed. GitHub notifies an assignee, by mail if your notification settings
-say so. A routine crate bump that is only too young is not assigned.
+say so. A routine crate bump or an action that is only too young is not
+assigned.
 
 **Gotchas**
 
@@ -413,8 +422,10 @@ release still has, it calls `release-dispatch.yml` for a patch release, with the
 same rules and gates as on Friday. `dev-catchup.yml` starts it within the hour
 once a `dev` commit with changed dependencies is green.
 
-**A feature on `dev` holds it.** The run then fails and the watchdog reports it:
-releasing is your decision.
+**A finished feature on `dev` that is not released yet holds it.** The run then
+fails and the watchdog reports it: releasing is your decision. There is no way
+around `dev` on purpose, `main` changes only through it. That is why a feature
+stays on its branch until it is finished.
 
 ### `binary-pins.yml` — Telegraf
 

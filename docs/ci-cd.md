@@ -478,6 +478,22 @@ question open in favour of a ghcr-only setup needing no secrets.
 `publish` needs `packages: write` for ghcr; `attest` needs `id-token: write` and
 `attestations: write`, in a job of its own; `scan` needs `security-events: write` for SARIF upload.
 
+## A test image of a branch
+
+Actions → *CI* → *Run workflow*, choose the branch and tick **image**. After both
+gates have passed, the run publishes
+`ghcr.io/joshua-schnabel/muninn.io:<version>-<branch>` for both architectures, for
+example `1.2.0-feature-new-output`, and shows the `docker pull` line in its summary.
+
+- For branches named `feature/…`, `fix/…` or `chore/…`. On `dev` and `main` the box
+  does nothing; they publish on every push.
+- The gates are strict here, as on the way to `main`: a known vulnerability with a
+  fix stops the image even if the branch did not bring it in.
+- Only on ghcr.io, with the run's own token. No feature branch can reach the Docker
+  Hub token.
+- No provenance and no release. The next run on the branch overwrites the tag.
+- Nothing deletes these images. Remove old ones under *Packages* on GitHub.
+
 ## Dependencies
 
 **Dependabot** for Cargo crates, GitHub Actions and the Dockerfile's base
@@ -487,9 +503,10 @@ version comment.
 
 `dependabot-auto-merge.yml` queues patch and minor bumps for auto-merge once the
 required checks pass. A major stays open for review — a green suite does not
-prove a major has no breaking runtime behaviour the tests miss. So does every
+prove a major has no breaking runtime behaviour the tests miss. So does a
 third-party action, whatever its semver step, because an action runs inside the
-jobs that hold credentials; only GitHub's own actions are queued. The rules are
+jobs that hold credentials — unless the update fixes a known vulnerability.
+GitHub's own actions are queued. The rules are
 in [`workflows.md`](workflows.md). What is not queued is assigned to you.
 
 **A release has to be 48 hours old** before anything takes it unattended. For
@@ -497,7 +514,9 @@ actions and base images that is Dependabot's cooldown, which does not apply to i
 security updates. For crates the workflow checks the age itself, security updates
 included; a security update that is still too young is assigned to you, and
 merging a critical one early is your decision. A crate update is checked again
-48 hours later.
+48 hours later. For actions `scripts/action-update.sh` checks the age as well,
+and waits without assigning; only a critical fix in one of GitHub's own actions
+goes at once.
 
 **Telegraf** is not something Dependabot can see. `binary-pins.yml` looks every day
 for a release that is 48 hours old and proposes it in one PR that changes
