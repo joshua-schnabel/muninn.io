@@ -74,7 +74,11 @@ fail() { fail_n=$((fail_n+1)); echo "  ${RED}✗ $1${NC}  $2"; }
 # A cell whose *precondition* is absent, as opposed to one that failed. Counted
 # separately and printed loudly, because a skip that reads like a pass is worse
 # than no cell at all.
-skip() { skip_n=$((skip_n+1)); echo "  ${YELLOW}– $1${NC}  skipped: $2"; }
+# In CI every precondition is the pipeline's to provide, so there it fails.
+skip() {
+    if [ -n "${CI:-}" ]; then fail "$1" "cannot run, and must in CI: $2"; return; fi
+    skip_n=$((skip_n+1)); echo "  ${YELLOW}– $1${NC}  skipped: $2"
+}
 
 # Pinned rather than floating. `alpine:latest` moves, and a cell whose expected
 # answer moves with it is a cell that proves nothing on the day it breaks.

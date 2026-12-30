@@ -6,7 +6,7 @@
 
 # The commit of pipeline-template this project was last synced with and audited
 # against, on 2026-12-30.
-standard: "77794c1b26d44a1c1e4796b92eb80bce89626409"
+standard: "05830966715988d77303aa696cf34ec565a35a69"
 
 image:
   name: "muninn"
@@ -44,4 +44,10 @@ docs:
 
 # Deliberate deviations from the standard. An audit reports these as N/A with
 # the reason instead of FAIL.
-deviations: []
+deviations:
+  - id: TEST-02
+    reason: "scripts/image-updates-test.sh asks Docker Hub, because the answers of the real registry and daemon are what it proves. Stand-ins passed while the module failed against every real daemon (docs/adr/0013-image-updates-via-docker-api.md). An outage of Docker Hub therefore fails the image gate."
+    decided: "2026-12-30"
+  - id: TEST-06
+    reason: "Cell S11 of scripts/updates-test.sh compares with a real Debian host, which a CI runner is not. It is skipped there with its reason and counted in the suite's total. Every other test fails in CI when it cannot run."
+    decided: "2026-12-30"
