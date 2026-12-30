@@ -20,6 +20,32 @@ gate's authority — the next version is cut by naming it there and opening a
 
 ## Next
 
+**More host signals.** Agreed as wanted on 2026-12-30, not started. Feasibility
+was read from the source of the pinned Telegraf and from Docker's default
+seccomp and AppArmor profiles, **not measured on a host** — measuring comes
+first for each. None should need a capability or a mount the deployment does not
+already have. Every module stays off by default, and the key names are decided
+when it is built, because a release freezes them.
+
+- **Container health.** `inputs.docker` already emits it, with restart count and
+  out-of-memory kills, so the `docker` module should deliver it today. Missing
+  are the documentation and a test.
+- **Reboot required.** Part of `updates`. `/run/reboot-required` alone is not
+  enough: Debian does not always create it, so its absence is not evidence. The
+  running kernel has to be compared with the newest installed one as well.
+- **RAID.** `inputs.mdstat` reads failed disks and rebuild progress of Linux
+  software RAID. Hardware RAID and ZFS are not covered by it.
+- **Temperature.** `inputs.temp` reads the host's `/sys`. Virtual machines
+  usually have no sensor, and that must not look like a healthy reading.
+- **Clock.** `inputs.timex` asks the kernel. Synchronised or not, and the
+  maximum error, are the values to rely on; the offset may stay at zero
+  depending on the time service.
+- **System services, from an allow-list.** Whether a named service has running
+  processes, read from the host's cgroup tree. That fits long-running services,
+  not timer jobs, and cannot tell failed from stopped. `inputs.systemd_units`
+  can, but needs the host's D-Bus, which AppArmor is expected to deny on Ubuntu;
+  loosening that profile is not the plan.
+
 **Validate the Ubuntu security classification against `apt-check`.** The
 classification itself is fixed — it asks `apt-cache policy` which origins the
 candidate version is available from, rather than reading the one origin apt
@@ -62,6 +88,11 @@ interface, not a rewrite. Nothing is planned until someone needs it.
   validation, determinism and useful error messages possible.
 - **Configuration reload.** Change the YAML, restart the container.
 - **Windows and macOS hosts.**
+- **SMART values of disks.** They need the raw devices and `CAP_SYS_RAWIO`, for
+  NVMe `CAP_SYS_ADMIN`, which would undo the container's hardening. The kernel's
+  own error counters may be a substitute; nobody has checked that yet.
+- **Ready-made alert rules and dashboards.** muninn delivers the metrics; what to
+  do with them is the operator's decision.
 
 ## History
 
