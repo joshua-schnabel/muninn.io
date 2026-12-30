@@ -487,9 +487,10 @@ version comment.
 
 `dependabot-auto-merge.yml` queues patch and minor bumps for auto-merge once the
 required checks pass. A major stays open for review — a green suite does not
-prove a major has no breaking runtime behaviour the tests miss. So does every
+prove a major has no breaking runtime behaviour the tests miss. So does a
 third-party action, whatever its semver step, because an action runs inside the
-jobs that hold credentials; only GitHub's own actions are queued. The rules are
+jobs that hold credentials — unless the update fixes a known vulnerability.
+GitHub's own actions are queued. The rules are
 in [`workflows.md`](workflows.md). What is not queued is assigned to you.
 
 **A release has to be 48 hours old** before anything takes it unattended. For
@@ -497,7 +498,9 @@ actions and base images that is Dependabot's cooldown, which does not apply to i
 security updates. For crates the workflow checks the age itself, security updates
 included; a security update that is still too young is assigned to you, and
 merging a critical one early is your decision. A crate update is checked again
-48 hours later.
+48 hours later. For actions `scripts/action-update.sh` checks the age as well,
+and waits without assigning; only a critical fix in one of GitHub's own actions
+goes at once.
 
 **Telegraf** is not something Dependabot can see. `binary-pins.yml` looks every day
 for a release that is 48 hours old and proposes it in one PR that changes
