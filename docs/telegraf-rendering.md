@@ -114,7 +114,7 @@ Everywhere else they are redacted, and by type rather than by convention:
 ```rust
 struct Secret(String);
 // Debug and Display both render "***"
-// The value is reachable only through .expose(), called in exactly one place
+// The value is reachable only through .expose(), which a search finds
 ```
 
 So `tracing::debug!(?config)` cannot leak a token, and neither can an error

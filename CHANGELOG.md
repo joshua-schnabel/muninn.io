@@ -8,6 +8,18 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 The release pipeline reads the version from this file — see
 [`docs/ci-cd.md`](docs/ci-cd.md). Never hand-push a `v*` tag.
 
+## [1.1.5] - 2026-12-30
+
+### Security
+
+- **A private key file is checked like any other secret.** One that is empty or unreadable stops the start with an error that names it, and one that others can read causes a warning.
+- **A password in `outputs.influxdb.url` causes a warning** and is masked in messages. Use `token_file` instead.
+- **Text from Telegraf, apt, the Docker daemon or a registry can no longer control the terminal or forge a log line.** Control characters are shown as escapes.
+
+### Changed
+
+- **CI now rejects code that could abort muninn on an expected failure.** The rule existed, but nothing checked it. Behaviour is unchanged.
+
 ## [1.1.4] - 2026-12-30
 
 ### Security
@@ -720,7 +732,8 @@ project brief:
 - There is no `inputs.load`; the `load` and `system` modules merge into one
   plugin instance.
 
-[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/muninn.io/compare/v1.1.5...HEAD
+[1.1.5]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.5
 [1.1.4]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.4
 [1.1.3]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.3
 [1.1.2]: https://github.com/joshua-schnabel/muninn.io/releases/tag/v1.1.2

@@ -34,16 +34,27 @@ fn telegraf_binary() -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// Skip with a visible reason. A test that silently passes when its
-/// precondition is absent is indistinguishable from one that verified something.
+/// Say why a test cannot run here — and fail where it has to run.
+///
+/// `cargo test` hides the output of a test that passed, so in CI a skipped test
+/// would look exactly like one that verified something. `CI` is set by GitHub
+/// Actions.
+fn skip(reason: &str) {
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "this test must run in CI, but {reason}"
+    );
+    eprintln!("SKIP: {reason}");
+}
+
 macro_rules! require_telegraf {
     () => {
         match telegraf_binary() {
             Some(p) => p,
             None => {
-                eprintln!(
-                    "SKIP: no Telegraf binary. Set MUNINN_TELEGRAF_BIN to a {EXPECTED_VERSION} binary to run this test."
-                );
+                skip(&format!(
+                    "there is no Telegraf binary. Set MUNINN_TELEGRAF_BIN to a {EXPECTED_VERSION} binary to run this test."
+                ));
                 return;
             }
         }
@@ -237,7 +248,7 @@ fn a_binary_that_is_not_telegraf_is_refused() {
         PathBuf::from("/bin/echo")
     };
     if !impostor.exists() {
-        eprintln!("SKIP: no impostor binary available on this platform");
+        skip("no impostor binary is available on this platform");
         return;
     }
 
@@ -462,7 +473,7 @@ fn a_telegraf_that_dies_takes_muninn_down_with_exit_22() {
     if killed.is_err() {
         let _ = child.kill();
         let _ = child.wait();
-        eprintln!("SKIP: pkill is not available to kill the child process");
+        skip("pkill is not available to kill the child process");
         return;
     }
 
@@ -869,17 +880,16 @@ fn hostfs_is_debian_family() -> bool {
 /// branch against a host that is plainly Debian, because its `/etc/os-release`
 /// carries only `PRETTY_NAME` and muninn stopped at the first file it could
 /// open.
+///
+/// Ignored rather than skipped, because a CI runner has no `/hostfs` and the
+/// result should say so. `scripts/test-linux.sh` mounts the host root the way the
+/// documented deployment does, and runs it.
 #[cfg(unix)]
 #[test]
+#[ignore = "needs the host root at /hostfs; scripts/test-linux.sh runs it"]
 fn an_enabled_updates_module_reports_itself_and_never_stops_the_agent() {
     let telegraf = require_telegraf!();
-    if !Path::new("/hostfs").is_dir() {
-        eprintln!(
-            "SKIP: no /hostfs mount. Run under scripts/test-linux.sh, which mounts the host root \
-             the way the documented deployment does."
-        );
-        return;
-    }
+    assert!(Path::new("/hostfs").is_dir(), "no /hostfs mount");
     let debian_host = hostfs_is_debian_family();
 
     let health_port = free_port();

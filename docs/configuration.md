@@ -453,14 +453,14 @@ outputs:
 | Key | Type | Required | Default | Notes |
 |---|---|---|---|---|
 | `enabled` | boolean | no | `false` | |
-| `url` | URL | **yes** when enabled | — | Scheme and port included |
+| `url` | URL | **yes** when enabled | — | Scheme and port included. No user name or password in it: a URL is not masked, and muninn warns |
 | `organization` | string | **yes** when enabled | — | |
 | `bucket` | string | **yes** when enabled | — | |
 | `token_file` | path | **yes** when enabled | — | See [Secret files](#secret-files) |
 | `timeout` | duration | no | `5s` | Failed writes are retried by Telegraf |
 | `tls.ca_file` | path | no | `null` | Custom CA bundle; unset uses the system trust store |
 | `tls.cert_file` | path | no | `null` | Client certificate for mutual TLS |
-| `tls.key_file` | path | no | `null` | Must be set together with `cert_file` |
+| `tls.key_file` | path | no | `null` | Must be set together with `cert_file`. Empty or unreadable stops the start; `0600` is expected |
 | `tls.insecure_skip_verify` | boolean | no | `false` | **See below** |
 
 **`insecure_skip_verify`** disables certificate verification entirely. Anyone able
@@ -496,7 +496,7 @@ outputs:
 | `basic_auth.username` | string | no | `null` | Both keys or neither |
 | `basic_auth.password_file` | path | no | `null` | See [Secret files](#secret-files) |
 | `tls.cert_file` | path | no | `null` | The certificate this listener presents. Needs `key_file` |
-| `tls.key_file` | path | no | `null` | Needs `cert_file` |
+| `tls.key_file` | path | no | `null` | Needs `cert_file`. Empty or unreadable stops the start; `0600` is expected |
 | `tls.client_ca_file` | path | no | `null` | Enables mutual TLS. Needs the two above |
 
 **`expiration_interval`** is how long a metric stays served after it was last

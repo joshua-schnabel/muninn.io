@@ -40,6 +40,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use muninn_core::MuninnError;
 use muninn_core::config::{self, Overrides};
+use muninn_core::text::printable;
 use muninn_modules::RenderContext;
 use muninn_modules::image_updates::registry_auth::{self, RegistryCredential};
 
@@ -437,7 +438,7 @@ fn update_check(hostfs: Option<&std::path::Path>, security_metric: bool) {
     if let Some(detail) = &report.detail {
         // Telegraf logs the plugin's stderr, so this is where an operator finds
         // the path or the apt error behind a low-cardinality reason tag.
-        eprintln!("muninn: update check: {detail}");
+        eprintln!("muninn: update check: {}", printable(detail));
     }
 
     print!("{}", report.line_protocol(security_metric));
@@ -473,13 +474,15 @@ fn image_check(
     );
 
     if let Some(detail) = &report.detail {
-        eprintln!("muninn: image update check: {detail}");
+        eprintln!("muninn: image update check: {}", printable(detail));
     }
     for c in &report.containers {
         if let Some(detail) = &c.detail {
             eprintln!(
-                "muninn: image update check: container '{}' ({}): {detail}",
-                c.name, c.image
+                "muninn: image update check: container '{}' ({}): {}",
+                printable(&c.name),
+                printable(&c.image),
+                printable(detail)
             );
         }
     }

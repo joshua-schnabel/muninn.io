@@ -117,6 +117,7 @@ suites and the fixture builders they use), `deny.toml`, `.cargo/config.toml`.
 ```bash
 cargo fmt --all -- --check                                # format
 cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
+cargo lint-code                                           # no unwrap(), panic!, unsafe outside tests
 cargo test --workspace --locked
 cargo deny check                                          # advisories, licences, bans, sources
 cargo llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 80
@@ -193,10 +194,12 @@ response, and a hand-written fake agrees with whoever wrote it. Only
   English sentences (`rejects_unknown_key`), not `test_*` or `should_*`.
 - **No `unwrap()` / `expect()` / `panic!` in non-test code.** Return a `Result`
   and propagate with `?`. Panics are for tests and genuinely unreachable
-  invariants, with a comment saying why.
+  invariants, marked `#[expect(…, reason = "…")]`. `cargo lint-code` enforces it,
+  and the same for `unsafe`.
 - Small, single-purpose functions; tight crate surfaces (`pub` only what other
   crates need).
-- Doc-comment (`///`) public items. Comments explain the **why**, not the what.
+- Doc-comment (`///`) a public item when its name and type do not say enough.
+  Comments explain the **why**, not the what.
 - **Never repeat a version number in prose.** A version belongs where it is the
   authority — `rust-version` in `Cargo.toml`, the pins in the `Dockerfile`, a
   `fixed_version` in `.trivyignore.yaml` — and everywhere else you name the
@@ -213,14 +216,14 @@ response, and a hand-written fake agrees with whoever wrote it. Only
 ### Project idioms
 
 - **Errors:** `MuninnError` (`thiserror`) in `muninn-core::error`, with
-  `type Result<T>`; `anyhow` only at the binary boundary. Exit codes live in
+  `type Result<T>`. No library returns an error reduced to text. Exit codes live in
   `muninn-core::exit` and are a public contract —
   [`docs/supervision.md`](docs/supervision.md).
 - **Config:** every struct carries `#[serde(deny_unknown_fields)]`. A typo'd key
   must fail the load. Durations are `30s`/`5m`/`1h`, never bare integers.
 - **Secrets:** file paths only, never inline values. Wrapped in a type whose
-  `Debug` and `Display` render `***`, with `expose()` called in exactly one
-  place. Errors name the path, never the contents.
+  `Debug` and `Display` render `***`, with `expose()` called only
+  where a value has to be written, sent or masked. Errors name the path, never the contents.
 - **Async:** single tokio runtime; long-running components are `tokio::spawn`ed;
   `tokio::select!` multiplexes shutdown with timers; `#[tokio::test]` for async
   tests.
